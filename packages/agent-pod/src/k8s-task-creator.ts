@@ -52,6 +52,14 @@ export const PARENT_TASK_UID_LABEL = 'kagent.knuteson.io/parent-task-uid';
  * them in `allowedChildAgents`.
  */
 export const FROM_TEMPLATE_LABEL = 'kagent.knuteson.io/from-template';
+/**
+ * On a child AgentTask: the AgentTemplate its target Agent was instantiated
+ * from, copied from that Agent's own `from-template` label when the child is
+ * created. An instantiated Agent is reaped when idle; the task is what stays,
+ * so this is the durable record of which template did the work (its name is
+ * not: the middle of an instance name is whatever its creator typed).
+ */
+export const TARGET_TEMPLATE_LABEL = 'kagent.knuteson.io/target-from-template';
 
 /**
  * v0.1.9 — task-depth label. Local mirror of the operator's canonical
@@ -106,6 +114,8 @@ export interface ParentIdentity {
 export interface ChildTaskInput {
   readonly name: string;
   readonly targetAgent: string;
+  /** The target Agent's `from-template` label, when it has one. */
+  readonly targetTemplate?: string;
   readonly originalUserMessage: string;
   readonly runConfig?: {
     readonly timeoutSeconds?: number;
@@ -149,6 +159,21 @@ export interface ChildSnapshot {
   readonly phase: AgentTaskPhase | undefined;
   readonly result?: { readonly content?: string };
   readonly error?: string;
+  /** `status.artifacts` refs the child wrote; pass a `uri` to read_artifact. */
+  readonly artifacts?: readonly ChildArtifact[];
+  /** This task continues the task with this uid (kagent task resume). */
+  readonly continuesUid?: string;
+  /** `status.completedAt`, epoch ms. */
+  readonly completedAtMs?: number;
+}
+
+/** What a waiting parent needs to fetch a child's artifact. */
+export interface ChildArtifact {
+  readonly uri: string;
+  readonly name: string;
+  readonly mediaType?: string;
+  readonly sizeBytes?: number;
+  readonly checksum?: string;
 }
 
 /** Minimal Agent CR projection — labels only, all v0.1.3 needs. */
@@ -162,7 +187,15 @@ export interface K8sTaskCreator {
   /** Used by WS-L wait_for_children_all to enumerate ALL children incl. terminal. */
   listAllChildren(parent: ParentIdentity): Promise<readonly ChildSnapshot[]>;
   /** Used by WS-L wait_for_child_task to fetch one specific child by uid. */
-  getTaskByUid(namespace: string, uid: string): Promise<ChildSnapshot | undefined>;
+  /**
+   * `parent`, when given, is tried first: one labelled list of that task's children instead of
+   * every task in the namespace.
+   */
+  getTaskByUid(
+    namespace: string,
+    uid: string,
+    parent?: ParentIdentity,
+  ): Promise<ChildSnapshot | undefined>;
   /**
    * v0.1.3 — fetch an Agent CR by namespace/name, returning just the
    * label projection used by `spawn_child_task`'s
@@ -229,6 +262,10 @@ export function buildK8sTaskCreator(customApi: CustomObjectsApi): K8sTaskCreator
             [PARENT_TASK_UID_LABEL]: parent.uid,
             [TASK_DEPTH_LABEL]: String(childDepth),
             [ROOT_TASK_UID_LABEL]: childRootUid,
+            ...(input.targetTemplate !== undefined &&
+              input.targetTemplate.length > 0 && {
+                [TARGET_TEMPLATE_LABEL]: input.targetTemplate,
+              }),
           },
           ownerReferences: [
             {
@@ -308,23 +345,37 @@ export function buildK8sTaskCreator(customApi: CustomObjectsApi): K8sTaskCreator
       return items.map((it) => buildSnapshot(it, parent.namespace));
     },
 
-    async getTaskByUid(namespace: string, uid: string): Promise<ChildSnapshot | undefined> {
-      // CustomObjectsApi has no get-by-UID; the standard idiom is
-      // list-with-no-selector and find. For per-task polling this is
-      // wasteful, so we filter by the parent-task-uid label on the
-      // CALL SITE — but here we need the absolute fallback (no parent
-      // hint), so list-and-find is correct.
-      const list: unknown = await customApi.listNamespacedCustomObject({
-        group: KAGENT_GROUP,
-        version: KAGENT_VERSION,
-        namespace,
-        plural: AGENTTASK_PLURAL,
-      });
-      const items = readItems(list);
-      for (const it of items) {
-        const meta = readMeta(it);
-        if (meta.uid === uid) return buildSnapshot(it, namespace);
+    async getTaskByUid(
+      namespace: string,
+      uid: string,
+      parent?: ParentIdentity,
+    ): Promise<ChildSnapshot | undefined> {
+      // The task a parent waits on is nearly always its own child, and that is one small
+      // labelled list. The unlabelled list is every task's full spec and status: 62.6 MB in
+      // production on 2026-11-27, read on every poll, which ran the pod out of heap.
+      if (parent !== undefined) {
+        for (const it of await listChildrenRaw(customApi, parent)) {
+          if (readMeta(it).uid === uid) return buildSnapshot(it, namespace);
+        }
       }
+      // CustomObjectsApi has no get-by-UID, so the fallback is list-and-find, a page at a
+      // time so no more than a page is ever held.
+      let _continue: string | undefined;
+      do {
+        const list: unknown = await customApi.listNamespacedCustomObject({
+          group: KAGENT_GROUP,
+          version: KAGENT_VERSION,
+          namespace,
+          plural: AGENTTASK_PLURAL,
+          limit: LIST_PAGE_SIZE,
+          ...(_continue !== undefined && { _continue }),
+        });
+        for (const it of readItems(list)) {
+          if (readMeta(it).uid === uid) return buildSnapshot(it, namespace);
+        }
+        const next = (list as { metadata?: { continue?: unknown } } | null)?.metadata?.continue;
+        _continue = typeof next === 'string' && next !== '' ? next : undefined;
+      } while (_continue !== undefined);
       return undefined;
     },
 
@@ -367,6 +418,9 @@ function readLabels(obj: unknown): Readonly<Record<string, string>> {
   return out;
 }
 
+/** Tasks per page of the unlabelled fallback list. */
+const LIST_PAGE_SIZE = 50;
+
 async function listChildrenRaw(
   customApi: CustomObjectsApi,
   parent: ParentIdentity,
@@ -381,7 +435,7 @@ async function listChildrenRaw(
   return readItems(list);
 }
 
-function buildSnapshot(item: unknown, fallbackNamespace: string): ChildSnapshot {
+export function buildSnapshot(item: unknown, fallbackNamespace: string): ChildSnapshot {
   const meta = readMeta(item);
   const phase = readPhase(item);
   if (item === null || typeof item !== 'object') {
@@ -395,6 +449,11 @@ function buildSnapshot(item: unknown, fallbackNamespace: string): ChildSnapshot 
   const status = (item as Record<string, unknown>).status;
   let result: { readonly content?: string } | undefined;
   let error: string | undefined;
+  let artifacts: readonly ChildArtifact[] | undefined;
+  let completedAtMs: number | undefined;
+  const annotations = (item as { metadata?: { annotations?: Record<string, unknown> } }).metadata
+    ?.annotations;
+  const continues = annotations?.['kagent.knuteson.io/continues-uid'];
   if (status !== null && typeof status === 'object') {
     const s = status as Record<string, unknown>;
     if (s.result !== null && typeof s.result === 'object') {
@@ -403,6 +462,25 @@ function buildSnapshot(item: unknown, fallbackNamespace: string): ChildSnapshot 
       else result = {};
     }
     if (typeof s.error === 'string') error = s.error;
+    const completed = typeof s.completedAt === 'string' ? Date.parse(s.completedAt) : NaN;
+    if (Number.isFinite(completed)) completedAtMs = completed;
+    if (Array.isArray(s.artifacts)) {
+      // Only refs a reader can follow: inline:// bodies already ride in the result.
+      artifacts = s.artifacts.flatMap((a: unknown): ChildArtifact[] => {
+        if (a === null || typeof a !== 'object') return [];
+        const r = a as Record<string, unknown>;
+        if (typeof r.uri !== 'string' || !r.uri.startsWith('pvc://')) return [];
+        return [
+          {
+            uri: r.uri,
+            name: typeof r.name === 'string' ? r.name : '',
+            ...(typeof r.mediaType === 'string' && { mediaType: r.mediaType }),
+            ...(typeof r.sizeBytes === 'number' && { sizeBytes: r.sizeBytes }),
+            ...(typeof r.checksum === 'string' && { checksum: r.checksum }),
+          },
+        ];
+      });
+    }
   }
   return {
     name: meta.name ?? '',
@@ -411,6 +489,9 @@ function buildSnapshot(item: unknown, fallbackNamespace: string): ChildSnapshot 
     phase,
     ...(result !== undefined && { result }),
     ...(error !== undefined && { error }),
+    ...(artifacts !== undefined && artifacts.length > 0 && { artifacts }),
+    ...(typeof continues === 'string' && continues.length > 0 && { continuesUid: continues }),
+    ...(completedAtMs !== undefined && { completedAtMs }),
   };
 }
 
