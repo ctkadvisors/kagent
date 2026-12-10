@@ -1455,3 +1455,108 @@ describe('sweepExpiredArtifacts', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('write_artifact template-candidate auto-inlining', () => {
+  const validCandidate = [
+    'templateVersion: 1',
+    'idleTtlSeconds: 86400',
+    'budget:',
+    '  maxIterations: 8',
+    '  maxParallelInstances: 1',
+    'toolAllowlist:',
+    '  - fleet.run_tool',
+    'toolDefaults:',
+    '  - fleet.run_tool',
+    'agentSpec:',
+    '  toolProfileRef: fleet-check',
+    '  modelClass: tool-caller-edge',
+    '  systemPrompt: |',
+    '    Run the check and report.',
+  ].join('\n');
+
+  it('auto-inlines template candidates with payloadBase64 even when inline is omitted', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'kagent-cand-inline-'));
+    try {
+      const env = {
+        [ENV_TASK_ID]: 'task-cand-1',
+        [ENV_ARTIFACTS_DIR]: tmpRoot,
+        [ENV_ARTIFACTS_PVC_NAME]: 'kagent-artifacts',
+      };
+      const reg = buildBuiltinToolRegistry({ env });
+      const provider = new InProcessToolProvider({ tools: [reg.get('write_artifact')!] });
+      const r = await provider.executeTool(
+        call('write_artifact', {
+          name: 'capability-sample',
+          mediaType: 'application/x-kagent-template-candidate+yaml',
+          content: validCandidate,
+        }),
+        ctx(),
+      );
+      expect(r.isError).toBeFalsy();
+      const blocks = r.content as { type: string; text: string }[];
+      const ref = JSON.parse(blocks[0]!.text) as ArtifactRef;
+      expect(ref.uri).toMatch(/^inline:\/\/sha256:/);
+      expect(ref.payloadBase64).toBe(Buffer.from(validCandidate, 'utf8').toString('base64'));
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('allows template candidates over 8 KiB (up to 64 KiB) to inline with payloadBase64', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'kagent-cand-big-'));
+    try {
+      const largeCandidate = validCandidate + '\n    ' + 'x'.repeat(10 * 1024);
+      const env = {
+        [ENV_TASK_ID]: 'task-cand-2',
+        [ENV_ARTIFACTS_DIR]: tmpRoot,
+        [ENV_ARTIFACTS_PVC_NAME]: 'kagent-artifacts',
+      };
+      const reg = buildBuiltinToolRegistry({ env });
+      const provider = new InProcessToolProvider({ tools: [reg.get('write_artifact')!] });
+      const r = await provider.executeTool(
+        call('write_artifact', {
+          name: 'capability-large',
+          mediaType: 'application/x-kagent-template-candidate+yaml',
+          content: largeCandidate,
+        }),
+        ctx(),
+      );
+      expect(r.isError).toBeFalsy();
+      const blocks = r.content as { type: string; text: string }[];
+      const ref = JSON.parse(blocks[0]!.text) as ArtifactRef;
+      expect(ref.uri).toMatch(/^inline:\/\/sha256:/);
+      expect(ref.payloadBase64).toBe(Buffer.from(largeCandidate, 'utf8').toString('base64'));
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('still honors explicit inline: false for template candidates', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'kagent-cand-disk-'));
+    try {
+      const env = {
+        [ENV_TASK_ID]: 'task-cand-3',
+        [ENV_ARTIFACTS_DIR]: tmpRoot,
+        [ENV_ARTIFACTS_PVC_NAME]: 'kagent-artifacts',
+      };
+      const reg = buildBuiltinToolRegistry({ env });
+      const provider = new InProcessToolProvider({ tools: [reg.get('write_artifact')!] });
+      const r = await provider.executeTool(
+        call('write_artifact', {
+          name: 'capability-disk',
+          mediaType: 'application/x-kagent-template-candidate+yaml',
+          content: validCandidate,
+          inline: false,
+        }),
+        ctx(),
+      );
+      expect(r.isError).toBeFalsy();
+      const blocks = r.content as { type: string; text: string }[];
+      const ref = JSON.parse(blocks[0]!.text) as ArtifactRef;
+      expect(ref.uri).toMatch(/^pvc:\/\/kagent-artifacts\/task-cand-3\/capability-disk$/);
+      expect(ref.payloadBase64).toBeUndefined();
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
