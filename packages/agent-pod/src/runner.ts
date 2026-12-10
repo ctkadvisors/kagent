@@ -122,6 +122,18 @@ export interface RunResult {
 export const DEFAULT_TASK_TIMEOUT_SECONDS = 1800;
 
 /**
+ * Scale the per-tool-result character cap to the model's context window so
+ * large-window local models (e.g. 262k Qwen4) are not artificially chopped
+ * at 16 KB while keeping the 16 KB guard for smaller/unknown windows.
+ */
+export function effectiveMaxToolResultChars(contextWindowTokens: number | undefined): number {
+  if (contextWindowTokens !== undefined && contextWindowTokens >= 128_000) {
+    return 64_000;
+  }
+  return DEFAULT_TOOL_GUARDS.maxToolResultChars;
+}
+
+/**
  * Test-injection seam — overrides any of the otherwise-defaulted
  * collaborators. Production caller passes nothing.
  *
@@ -355,10 +367,12 @@ export async function runAgentTask(config: PodConfig, deps: RunDeps = {}): Promi
     );
   }
 
+  const maxToolResultChars = effectiveMaxToolResultChars(config.contextWindowTokens);
   const executor = new AgentExecutor({
     registry,
     llm,
     sinks,
+    toolGuards: { maxToolResultChars },
     ...(toolProviders.length > 0 && { toolProviders }),
   });
 
@@ -985,7 +999,7 @@ function buildToolGatewayProvider(
   return new ToolGatewayProvider({
     rawResultStorage: {
       root: '/tmp/kagent-tool-results-' + createHash('sha256').update(config.taskId).digest('hex'),
-      maxContentChars: DEFAULT_TOOL_GUARDS.maxToolResultChars,
+      maxContentChars: effectiveMaxToolResultChars(config.contextWindowTokens),
       maxBytes: Math.min(totalBytes, READ_BYTES_DEFAULT_MAX),
       maxTotalBytes: totalBytes,
       expiresAt: taskDeadline,

@@ -34,6 +34,7 @@ import {
 export interface OpenAIWireMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  reasoning_content?: string;
   tool_calls?: OpenAIToolCallWire[];
   tool_call_id?: string;
   name?: string;
@@ -67,9 +68,14 @@ export interface OpenAIRequestBody {
  */
 export function toOpenAIWireMessage(m: ChatMessage): OpenAIWireMessage {
   const out: OpenAIWireMessage = { role: m.role, content: m.content };
-  if (m.role === 'assistant' && m.tool_calls !== undefined && m.tool_calls.length > 0) {
-    const wireCalls = toOpenAIToolCalls(m.tool_calls);
-    if (wireCalls !== undefined) out.tool_calls = wireCalls;
+  if (m.role === 'assistant') {
+    if (typeof m.reasoning === 'string' && m.reasoning !== '') {
+      out.reasoning_content = m.reasoning;
+    }
+    if (m.tool_calls !== undefined && m.tool_calls.length > 0) {
+      const wireCalls = toOpenAIToolCalls(m.tool_calls);
+      if (wireCalls !== undefined) out.tool_calls = wireCalls;
+    }
   }
   if (m.role === 'tool') {
     if (m.tool_call_id !== undefined) out.tool_call_id = m.tool_call_id;

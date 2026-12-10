@@ -71,8 +71,10 @@ export interface TraceEntry {
   model?: string;
   /** Truncated stringification of the request messages (`truncateMessages`). */
   input_messages?: string;
-  /** Truncated final content from the model. */
+  /** Final content from the model (bounded by diagnostic capture). */
   output_content?: string;
+  /** Optional chain-of-thought reasoning emitted by the model (bounded by diagnostic capture). */
+  output_reasoning?: string;
   /** JSON-stringified tool_calls (if any). */
   output_tool_calls?: string;
   /** Estimated input tokens. May be backend-reported or `estimateTokens` fallback. */

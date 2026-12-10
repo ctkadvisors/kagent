@@ -447,9 +447,11 @@ function walkAndTruncate(node: unknown, perStringLimit: number): unknown {
 function formatLlmOutput(entry: TraceEntry, contentMode: ContentMode): string | undefined {
   if (contentMode === 'none') return undefined;
   const content = entry.output_content;
+  const reasoning = entry.output_reasoning;
   const toolCallsRaw = entry.output_tool_calls;
   if (
     (content === undefined || content === null || content === '') &&
+    (reasoning === undefined || reasoning === null || reasoning === '') &&
     (toolCallsRaw === undefined || toolCallsRaw === null || toolCallsRaw === '')
   ) {
     return undefined;
@@ -468,6 +470,9 @@ function formatLlmOutput(entry: TraceEntry, contentMode: ContentMode): string | 
   const composed: Record<string, unknown> = {};
   if (content !== undefined && content !== null && content !== '') {
     composed.content = content;
+  }
+  if (reasoning !== undefined && reasoning !== null && reasoning !== '') {
+    composed.reasoning = reasoning;
   }
   if (parsedToolCalls !== undefined) {
     composed.tool_calls = parsedToolCalls;
