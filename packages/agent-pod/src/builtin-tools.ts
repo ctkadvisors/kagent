@@ -41,7 +41,7 @@
  *      `eval`, no shell-out anywhere in this file.
  */
 
-import { parseAgentTemplateSpec } from '@kagent/dto';
+import { INLINE_PAYLOAD_MAX_BYTES, parseAgentTemplateSpec } from '@kagent/dto';
 import { promises as dns } from 'node:dns';
 
 import type { ContentBlock, ToolInvocationContext, ToolProvider } from '@kagent/agent-loop';
@@ -51,6 +51,7 @@ import type { InProcessToolDefinition } from '@kagent/in-process-tool-provider';
 import {
   inlineArtifactRef,
   DEFAULT_ARTIFACT_RETENTION_DAYS,
+  INLINE_DEFAULT_MAX_BYTES,
   inlineSafeForArtifact,
   readArtifactFromDisk,
   resolveWriterEnvOrDisabled,
@@ -857,15 +858,25 @@ export function buildBuiltinToolRegistry(
           ? rawMediaType
           : 'application/octet-stream';
       const decoded = decodeWriteArtifactContent(args.content);
-      if (mediaType === 'application/x-kagent-template-candidate+yaml') {
+      const isTemplateCandidate =
+        mediaType.toLowerCase() === 'application/x-kagent-template-candidate+yaml';
+      let inlineText: string | undefined = decoded.kind === 'text' ? decoded.text : undefined;
+      if (isTemplateCandidate) {
         const text =
           decoded.kind === 'text'
             ? decoded.text
             : new TextDecoder('utf-8', { fatal: true }).decode(decoded.bytes);
         const parsed = parseAgentTemplateSpec(text);
         if (!parsed.ok) throw new Error(`invalid candidate: ${parsed.error}`);
+        inlineText = text;
       }
-      const inline = args.inline === true;
+      // Template candidates are read from `payloadBase64` by both the workbench review-queue
+      // and fleet-authority's catalog validator (neither mounts the artifact PVC), so default
+      // them to inline up to INLINE_PAYLOAD_MAX_BYTES unless the caller explicitly sets inline: false.
+      const inline = args.inline === true || (args.inline !== false && isTemplateCandidate);
+      const inlineMaxBytes = isTemplateCandidate
+        ? INLINE_PAYLOAD_MAX_BYTES
+        : INLINE_DEFAULT_MAX_BYTES;
 
       // Resolve env strictly: when the operator did not stamp the PVC
       // env vars, refuse with a `disabled` error rather than writing to
@@ -883,9 +894,13 @@ export function buildBuiltinToolRegistry(
         // and the substrate contract for `inline://` is "bytes live in
         // status.result.content" (not durable on PVC). So we permit
         // the inline short-circuit even when the PVC isn't wired.
-        if (inline && decoded.kind === 'text' && inlineSafeForArtifact(decoded.text, mediaType)) {
+        if (
+          inline &&
+          inlineText !== undefined &&
+          inlineSafeForArtifact(inlineText, mediaType, inlineMaxBytes)
+        ) {
           validateArtifactName(name);
-          const synthetic = inlineArtifactRef(decoded.text, mediaType, clock());
+          const synthetic = inlineArtifactRef(inlineText, mediaType, clock());
           if (registry !== undefined) {
             registry.add({ ...synthetic, name });
           }
@@ -903,9 +918,13 @@ export function buildBuiltinToolRegistry(
       //   `inline://` ⟹ bytes are NOT persisted (caller must inline)
       // Inline is text-only — base64-encoded binary payloads always
       // round-trip through the disk writer.
-      if (inline && decoded.kind === 'text' && inlineSafeForArtifact(decoded.text, mediaType)) {
+      if (
+        inline &&
+        inlineText !== undefined &&
+        inlineSafeForArtifact(inlineText, mediaType, inlineMaxBytes)
+      ) {
         validateArtifactName(name);
-        const synthetic = inlineArtifactRef(decoded.text, mediaType, clock());
+        const synthetic = inlineArtifactRef(inlineText, mediaType, clock());
         if (registry !== undefined) {
           registry.add({ ...synthetic, name });
         }
