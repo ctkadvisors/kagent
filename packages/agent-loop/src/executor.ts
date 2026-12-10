@@ -53,7 +53,7 @@ import type {
 } from './tool-provider.js';
 import { ToolProviderRegistry } from './tool-provider.js';
 import type { TraceEntry, TraceSink } from './trace.js';
-import { estimateTokens, truncateForStorage, truncateMessages } from './trace.js';
+import { estimateTokens } from './trace.js';
 import { captureDiagnostic, captureSchemaDiagnostic } from './diagnostic-capture.js';
 
 /** Body prefix of the substrate's terminal context-window refusal (status 0). */
@@ -446,9 +446,10 @@ export const FIT_TO = 0.75;
  */
 export const DEFAULT_TOKENS_PER_CHAR = 0.25;
 
-/** What a message costs on the wire: its content plus its tool-call arguments. */
+/** What a message costs on the wire: its content, reasoning, and tool-call arguments. */
 export function messageChars(m: ChatMessage): number {
   let n = m.content.length + 1;
+  if (m.reasoning !== undefined) n += m.reasoning.length;
   for (const tc of m.tool_calls ?? []) n += JSON.stringify(tc.args ?? {}).length + tc.name.length;
   return n;
 }
@@ -494,12 +495,19 @@ export function compactConversation(
   const bigArgs = (tc: ToolCall): boolean =>
     !(COMPACTED_ARGS_KEY in ((tc.args as object) ?? {})) &&
     JSON.stringify(tc.args ?? {}).length > COMPACT_ARGS_OVER_CHARS;
+  const compactPreview = (raw: string): string => {
+    const flat = raw.replace(/\s+/g, ' ').trim();
+    if (flat.length === 0) return '';
+    if (flat.length <= 220) return ` | preview: ${flat}`;
+    return ` | preview: ${flat.slice(0, 140)} ... ${flat.slice(-80)}`;
+  };
   // Stubs message i in place (its assistant text too when `text`); true if it shrank.
   const stub = (i: number, text: boolean): boolean => {
     const m = messages[i];
     if (m?.role === 'tool') {
       const label = m.name !== undefined ? ` of ${m.name}` : '';
-      const content = `[compacted: an earlier tool result${label} (${String(m.content.length)} chars) was elided to fit the context window. Run the tool again if you still need it.]`;
+      const preview = m.content.length > 600 ? compactPreview(m.content) : '';
+      const content = `[compacted: an earlier tool result${label} (${String(m.content.length)} chars) was elided to fit the context window${preview}. Run the tool again if you still need it.]`;
       // A stub would not be smaller than a short result (or an existing stub).
       if (m.content.startsWith('[compacted') || content.length >= m.content.length) return false;
       messages[i] = { ...m, content };
@@ -507,10 +515,11 @@ export function compactConversation(
     }
     if (m?.role !== 'assistant') return false;
     const args = (m.tool_calls ?? []).some(bigArgs);
+    const hasReasoning = typeof m.reasoning === 'string' && m.reasoning.length > 0;
     const prose =
       text && m.content.length > COMPACT_ARGS_OVER_CHARS && !m.content.startsWith('[compacted');
-    if (!args && !prose) return false;
-    messages[i] = {
+    if (!args && !prose && !hasReasoning) return false;
+    const next: ChatMessage = {
       ...m,
       ...(prose && {
         content: `[compacted: earlier assistant text (${String(m.content.length)} chars) was elided to fit the context window.]`,
@@ -527,6 +536,8 @@ export function compactConversation(
         }),
       }),
     };
+    if (hasReasoning) delete next.reasoning;
+    messages[i] = next;
     return true;
   };
   // Protect the newest exchanges: the last KEEP_RECENT tool results and the calls that made them.
@@ -961,7 +972,7 @@ export class AgentExecutor<TType extends string = string, TPhase extends string 
           timestamp_ms: Date.now(),
           latency_ms: Date.now() - bookkeeping.llmStart,
           ...(bookkeeping.model !== undefined && { model: bookkeeping.model }),
-          input_messages: captureDiagnostic(truncateMessages(bookkeeping.currentMessages)),
+          input_messages: captureDiagnostic(bookkeeping.currentMessages),
           tools_available: JSON.stringify(bookkeeping.toolDescriptors.map((t) => t.name)),
           cost_usd: null,
           error: captureDiagnostic(errMsg),
@@ -1211,11 +1222,12 @@ export class AgentExecutor<TType extends string = string, TPhase extends string 
       if (budget.contextWindowTokens !== undefined) {
         const beforeChars = conversationChars(currentMessages);
         const reserveTokens = Math.max(lastOutputTokens, agentDef.llmParams?.maxTokens ?? 0);
+        const observedPressureTokens = Math.max(lastInputTokens ?? 0, budget.contextTokens ?? 0);
         const compacted = compactConversation(
           currentMessages,
           budget.contextWindowTokens,
           tokensPerChar,
-          lastInputTokens,
+          observedPressureTokens > 0 ? observedPressureTokens : undefined,
           { schemaChars, reserveTokens },
         );
         if (compacted > 0) {
@@ -1323,7 +1335,7 @@ export class AgentExecutor<TType extends string = string, TPhase extends string 
           timestamp_ms: Date.now(),
           latency_ms: Date.now() - llmStart,
           ...(agentDef.defaultModel !== undefined && { model: agentDef.defaultModel }),
-          input_messages: captureDiagnostic(truncateMessages(currentMessages)),
+          input_messages: captureDiagnostic(currentMessages),
           tools_available: JSON.stringify(toolDescriptors.map((t) => t.name)),
           cost_usd: null,
           error: captureDiagnostic(msg),
@@ -1389,8 +1401,11 @@ export class AgentExecutor<TType extends string = string, TPhase extends string 
         timestamp_ms: Date.now(),
         latency_ms: Date.now() - llmStart,
         ...(agentDef.defaultModel !== undefined && { model: agentDef.defaultModel }),
-        input_messages: captureDiagnostic(truncateMessages(currentMessages)),
-        output_content: captureDiagnostic(truncateForStorage(llmResult.content)),
+        input_messages: captureDiagnostic(currentMessages),
+        output_content: captureDiagnostic(llmResult.content),
+        ...(llmResult.reasoning !== undefined && {
+          output_reasoning: captureDiagnostic(llmResult.reasoning),
+        }),
         ...(synthesizedToolCalls && {
           output_tool_calls: captureDiagnostic(synthesizedToolCalls),
         }),
@@ -1468,7 +1483,11 @@ export class AgentExecutor<TType extends string = string, TPhase extends string 
         if (answerTurn && llmResult.content.trim().length === 0) break;
         if (!answerTurn && input.selfCheck !== undefined && !selfChecked && toolCallsInRun === 0) {
           selfChecked = true;
-          currentMessages.push({ role: 'assistant', content: llmResult.content });
+          currentMessages.push({
+            role: 'assistant',
+            content: llmResult.content,
+            ...(llmResult.reasoning !== undefined && { reasoning: llmResult.reasoning }),
+          });
           currentMessages.push({ role: 'user', content: input.selfCheck });
           continue;
         }
@@ -1482,6 +1501,7 @@ export class AgentExecutor<TType extends string = string, TPhase extends string 
       currentMessages.push({
         role: 'assistant',
         content: llmResult.content,
+        ...(llmResult.reasoning !== undefined && { reasoning: llmResult.reasoning }),
         tool_calls: synthesizedToolCalls,
       });
 

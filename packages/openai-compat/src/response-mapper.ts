@@ -68,6 +68,8 @@ export interface OpenAIChatCompletion {
        * `finish_reason: "length"`. See mapper below for fallback rules.
        */
       reasoning?: string | null;
+      /** Alternate wire name emitted by llama.cpp, Basalt, and DeepSeek backends. */
+      reasoning_content?: string | null;
     };
     finish_reason?: string | null;
   }>;
@@ -113,15 +115,22 @@ export function mapOpenAIResponseToChatResult(raw: unknown): ChatResult {
   // tool_calls — an assistant-with-tool_calls turn must keep empty content
   // to preserve wire-format semantics on the next turn.
   const content = normalizeContent(choice.message.content);
-  const reasoning = choice.message.reasoning;
+  const rawReasoning =
+    typeof choice.message.reasoning === 'string' && choice.message.reasoning !== ''
+      ? choice.message.reasoning
+      : typeof choice.message.reasoning_content === 'string' &&
+          choice.message.reasoning_content !== ''
+        ? choice.message.reasoning_content
+        : undefined;
   const reasoningFallback =
-    content === '' && toolCalls === undefined && typeof reasoning === 'string' && reasoning !== ''
-      ? reasoning
-      : null;
+    content === '' && toolCalls === undefined && rawReasoning !== undefined ? rawReasoning : null;
 
   const result: ChatResult = {
     content: reasoningFallback ?? content,
   };
+  if (rawReasoning !== undefined && reasoningFallback === null) {
+    result.reasoning = rawReasoning;
+  }
 
   if (toolCalls !== undefined) result.tool_calls = toolCalls;
 

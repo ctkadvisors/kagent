@@ -72,6 +72,8 @@ export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   /** Message content. For `assistant` messages with tool calls, may be empty string. */
   content: string;
+  /** Optional chain-of-thought reasoning emitted by reasoning models on `assistant` turns. */
+  reasoning?: string;
   /** Populated when `role === 'assistant'` and the model wants to invoke tools. */
   tool_calls?: ToolCall[];
   /** Populated when `role === 'tool'` — links back to the assistant's `tool_calls[i].id`. */
@@ -121,6 +123,8 @@ export interface ChatRequest {
 export interface ChatResult {
   /** Final text content from the model. May be empty when the model only emits tool_calls. */
   content: string;
+  /** Optional chain-of-thought reasoning emitted by reasoning models (vLLM `reasoning` / llama.cpp `reasoning_content`). */
+  reasoning?: string;
   /** Tool calls the model wants the consumer to invoke. */
   tool_calls?: ToolCall[];
   /** Backend-reported usage. The loop never derives `costUsd` from tokens — see D-16. */
@@ -147,6 +151,8 @@ export interface ChatResult {
 export interface ChatDelta {
   /** Incremental text content. Concatenate across deltas to assemble the final content. */
   content?: string;
+  /** Incremental chain-of-thought reasoning deltas. */
+  reasoning?: string;
   /** Incremental tool-call deltas. Phase 4 first impl defines exact merge semantics; minimal lock
    *  is "an array of partial ToolCall fragments to merge by index or id." */
   tool_calls?: Array<Partial<ToolCall>>;
