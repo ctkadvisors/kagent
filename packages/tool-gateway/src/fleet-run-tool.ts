@@ -110,7 +110,7 @@ async function resolveCapability(
     );
     if (!response.ok) return `capability catalog unavailable: HTTP ${String(response.status)}`;
     const text = await response.text();
-    if (text.length > 2 * 1024 * 1024) return 'capability catalog exceeds response bound';
+    if (text.length > 8 * 1024 * 1024) return 'capability catalog exceeds response bound';
     const report = JSON.parse(text) as { catalog?: unknown };
     if (!Array.isArray(report.catalog)) return 'capability catalog unavailable';
     const entry = report.catalog.find(
