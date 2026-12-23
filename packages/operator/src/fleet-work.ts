@@ -16,7 +16,7 @@ const CONSUMERS = new Set([
 /** The inventor's own idle slot, and a second slot that only answers operator requests. */
 const INVENTION = 'fleet-nightly-invention';
 const REQUESTS = 'fleet-operator-requests';
-const MAX_REPORT_BYTES = 2 * 1024 * 1024;
+const MAX_REPORT_BYTES = 8 * 1024 * 1024;
 const MAX_WORK_BYTES = 64 * 1024;
 interface FleetWork extends Record<string, unknown> {
   readonly schema: 'fleet-capability-work/v1';
