@@ -17,7 +17,7 @@ const CONSUMERS = new Set([
 const INVENTION = 'fleet-nightly-invention';
 const REQUESTS = 'fleet-operator-requests';
 const MAX_REPORT_BYTES = 8 * 1024 * 1024;
-const MAX_WORK_BYTES = 64 * 1024;
+const MAX_WORK_BYTES = 256 * 1024;
 interface FleetWork extends Record<string, unknown> {
   readonly schema: 'fleet-capability-work/v1';
   readonly id: string;
@@ -52,7 +52,7 @@ function parseWork(value: unknown): FleetWork {
     !Array.isArray(work.previous_outcomes) ||
     work.previous_outcomes.length > 8 ||
     !Array.isArray(work.capabilities) ||
-    work.capabilities.length > 20 ||
+    work.capabilities.length > 100 ||
     !(
       (work.stage === 'build' && work.target_agent === 'fleet-inventor') ||
       (work.stage === 'use' &&
@@ -80,7 +80,7 @@ export async function enrichFleetWork(
   )
     return manifest;
   const response = await (options.fetch ?? globalThis.fetch)(options.url, {
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(45_000),
     headers: { Accept: 'application/json' },
   });
   if (!response.ok) throw new Error(`fleet work unavailable: HTTP ${String(response.status)}`);

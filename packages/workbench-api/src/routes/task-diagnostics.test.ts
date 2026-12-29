@@ -224,3 +224,29 @@ it('reads credential-named schema structure without exposing literal secrets or 
   expect(JSON.stringify(body)).not.toContain('legacy-example-private');
   expect(JSON.stringify(body)).not.toContain('legacy-argument-private');
 });
+
+it('captures up to 500 tail lines and 256 KiB of pod logs', async () => {
+  const c = cache();
+  c.upsertPod({
+    metadata: {
+      name: 'failed-pod',
+      namespace: 'kagent-system',
+      labels: { 'kagent.knuteson.io/task': 'failed' },
+    },
+    spec: { containers: [{ name: 'agent' }] },
+    status: { phase: 'Failed', containerStatuses: [{ name: 'agent', restartCount: 0 }] },
+  } as never);
+  const calls: Array<Record<string, unknown>> = [];
+  const coreApi = {
+    readNamespacedPodLog: (req: Record<string, unknown>) => {
+      calls.push(req);
+      return Promise.resolve('2026-10-02T01:00:00Z hello');
+    },
+  } as never;
+  const response = await taskDiagnosticsRoute({ cache: c, coreApi }).request(
+    '/api/tasks/kagent-system/failed/diagnostics',
+  );
+  expect(response.status).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ tailLines: 500, limitBytes: 262_144 });
+});

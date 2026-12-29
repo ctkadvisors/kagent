@@ -100,6 +100,7 @@ function bootServer(
       | 'adminReadToken'
       | 'readinessProbe'
       | 'providerDispatchControl'
+      | 'maxBodyBytes'
     >
   > = {},
 ): Promise<BootedServer> {
@@ -115,6 +116,7 @@ function bootServer(
       usageRepo: new StubUsageRepo(),
       adminToken: ADMIN_TOKEN,
       ...(overrides.adminReadToken !== undefined && { adminReadToken: overrides.adminReadToken }),
+      ...(overrides.maxBodyBytes !== undefined && { maxBodyBytes: overrides.maxBodyBytes }),
       ...(overrides.providerDispatchControl !== undefined && {
         providerDispatchControl: overrides.providerDispatchControl,
       }),
@@ -393,31 +395,47 @@ describe('POST /v1/chat/completions safety responses', () => {
 });
 
 describe('POST /v1/chat/completions body cap', () => {
-  it('answers 413 (not a socket destroy) when the body exceeds 8 MiB', async () => {
+  it('accepts > 8 MiB under the 64 MiB default and answers 413 when exceeding the configured limit', async () => {
     const key = 'sk-test-live-key';
-    const booted = await bootServer({
-      apiKeyLookup: () =>
-        Promise.resolve({
-          keyHash: hashApiKey(key),
-          keyPrefix: 'sk-test',
-          status: 'active',
-          expiresAt: null,
-        }),
+    const lookup = () =>
+      Promise.resolve({
+        keyHash: hashApiKey(key),
+        keyPrefix: 'sk-test',
+        status: 'active' as const,
+        expiresAt: null,
+      });
+    const bootedDefault = await bootServer({ apiKeyLookup: lookup });
+    try {
+      // > 8 MiB used to return 413; under the 64 MiB default it parses JSON cleanly
+      // and reaches validation (400 missing messages array) instead of 413.
+      const largeRes = await fetch(`${bootedDefault.url}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'm', padding: 'x'.repeat(9 * 1024 * 1024) }),
+      });
+      expect(largeRes.status).toBe(400);
+    } finally {
+      await bootedDefault.close();
+    }
+
+    const bootedCapped = await bootServer({
+      apiKeyLookup: lookup,
+      maxBodyBytes: 64 * 1024,
     });
     try {
-      const res = await fetch(`${booted.url}/v1/chat/completions`, {
+      const res = await fetch(`${bootedCapped.url}/v1/chat/completions`, {
         method: 'POST',
         headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
         body: JSON.stringify({
           model: 'm',
-          messages: [{ role: 'user', content: 'x'.repeat(8 * 1024 * 1024 + 1) }],
+          messages: [{ role: 'user', content: 'x'.repeat(64 * 1024 + 1) }],
         }),
       });
       expect(res.status).toBe(413);
       const body = (await res.json()) as { error?: { message?: string } };
       expect(body.error?.message ?? '').toMatch(/exceeds/);
     } finally {
-      await booted.close();
+      await bootedCapped.close();
     }
   });
 });

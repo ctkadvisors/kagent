@@ -431,11 +431,11 @@ describe('AgentExecutor — budget surface', () => {
     expect(result.status).toBe('budget_exceeded');
   });
 
-  it('SC4.6: default maxIterations is 8 when not overridden — runs 8 iterations of a tool-loop stub before exiting with hitIterationCap === true', async () => {
-    // 9 scripted responses; default maxIterations should cap at 8.
-    const responses: ChatResult[] = Array.from({ length: 9 }, () => ({
+  it('SC4.6: default maxIterations is 30 when not overridden — runs 30 iterations of a tool-loop stub before exiting with hitIterationCap === true', async () => {
+    // 31 scripted responses; default maxIterations should cap at 30.
+    const responses: ChatResult[] = Array.from({ length: 31 }, (_, i) => ({
       content: '',
-      tool_calls: [{ id: 'c', name: 'noop', args: {} }],
+      tool_calls: [{ id: `c${String(i)}`, name: 'noop', args: { step: i } }],
     }));
     const llm = makeStubLLM({ scriptedResponses: responses });
     const tools = [
@@ -444,7 +444,7 @@ describe('AgentExecutor — budget surface', () => {
         tools: [{ name: 'noop', description: '', inputSchema: {} }],
       }),
     ];
-    // NO maxIterations override on either constructor or run() — exercises the D-12 default.
+    // NO maxIterations override on either constructor or run() — exercises the default.
     const exec = new AgentExecutor({ registry, llm, toolProviders: tools });
     const result = await exec.run({
       agentType: 'chat',
@@ -452,7 +452,7 @@ describe('AgentExecutor — budget surface', () => {
     });
     expect(result.hitIterationCap).toBe(true);
     expect(result.status).toBe('completed');
-    expect(result.traces.filter((t) => t.trace_type === 'llm_call')).toHaveLength(9);
+    expect(result.traces.filter((t) => t.trace_type === 'llm_call')).toHaveLength(31);
   });
 
   /* =====================================================================

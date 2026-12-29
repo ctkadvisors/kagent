@@ -35,7 +35,7 @@ const TREE_MAX_BYTES = 8 * 1024 * 1024;
 const ENVELOPE_MARK = '@@fleet.run_tool@@';
 // The command reaches sh through a workspace snippet, not argv. 200 rejected the
 // delivery and verifier commands agents write (2026-10-13: 44 of 126 calls refused).
-const RUN_MAX = 4000;
+const RUN_MAX = 16_000;
 
 export interface FleetRunToolOptions {
   readonly playgroundUrl: string;

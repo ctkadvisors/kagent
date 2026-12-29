@@ -20,6 +20,7 @@ describe('parseEnv', () => {
     expect(cfg.port).toBe(4000);
     expect(cfg.backendTimeoutMs).toBe(7_200_000);
     expect(cfg.backendIdleTimeoutMs).toBe(600_000);
+    expect(cfg.maxBodyBytes).toBe(64 * 1024 * 1024);
     expect(cfg.modelEndpointNamespace).toBe('kagent-system');
     expect(cfg.backendApiKeys).toEqual({});
   });
@@ -72,10 +73,12 @@ describe('parseEnv', () => {
       ADMIN_API_TOKEN: 'tok-123',
       PORT: '5555',
       BACKEND_TIMEOUT_MS: '15000',
+      KAGENT_LLM_GATEWAY_MAX_BODY_BYTES: '134217728',
       MODEL_ENDPOINT_NAMESPACE: 'gateway-ns',
     });
     expect(cfg.port).toBe(5555);
     expect(cfg.backendTimeoutMs).toBe(15000);
+    expect(cfg.maxBodyBytes).toBe(134_217_728);
     expect(cfg.modelEndpointNamespace).toBe('gateway-ns');
   });
 

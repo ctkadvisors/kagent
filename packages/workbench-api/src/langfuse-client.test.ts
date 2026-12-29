@@ -77,14 +77,20 @@ describe('bounded Langfuse observations', () => {
     expect(requests.some((url) => Number(url.searchParams.get('page')) > 1)).toBe(true);
   });
 
-  it('shrinks oversized pages without skipping observations', async () => {
-    const rows = Array.from({ length: 18 }, (_, i) => observation(17 - i, 'run', 512_000));
+  it('shrinks oversized pages without skipping observations or blindly restarting at page 1', async () => {
+    // 60 rows: first 50 rows small (page 1 fits under 32 MiB), rows 50..59 huge (~4 MiB each -> page 2 > 32 MiB)
+    const rows = [
+      ...Array.from({ length: 50 }, (_, i) => observation(59 - i, 'run', 1_000)),
+      ...Array.from({ length: 10 }, (_, i) => observation(9 - i, 'run', 4 * 1024 * 1024)),
+    ];
     const requests: URL[] = [];
     const result = await reader(pagedFetch(rows, requests)).read({ ...input, limit: 100 });
     expect(result.state).toBe('observed');
-    expect(result.events.map((e) => e.sequence)).toEqual(Array.from({ length: 18 }, (_, i) => i));
+    expect(result.events.map((e) => e.sequence)).toEqual(Array.from({ length: 60 }, (_, i) => i));
     expect(result.hasMore).toBe(false);
     expect(new Set(requests.map((url) => url.searchParams.get('limit'))).size).toBeGreaterThan(1);
+    // Page 1 was only requested once — halving on page 2 resumed from offset 50 instead of restarting at page 1.
+    expect(requests.filter((url) => url.searchParams.get('page') === '1')).toHaveLength(1);
   });
 
   it('does not report a partial successful trace when a later page fails', async () => {
@@ -125,7 +131,7 @@ it('deduplicates observations repeated across upstream offset pages', async () =
 
 it('keeps the byte bound when an individual observation is oversized', async () => {
   const requests: URL[] = [];
-  const result = await reader(pagedFetch([observation(0, 'run', 8 * 1024 * 1024)], requests)).read(
+  const result = await reader(pagedFetch([observation(0, 'run', 32 * 1024 * 1024)], requests)).read(
     input,
   );
   expect(result.state).toBe('unavailable');

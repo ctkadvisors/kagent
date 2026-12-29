@@ -31,6 +31,7 @@ import type {
   ToolGatewayTaskIdentity,
 } from './http-server.js';
 import type { SandboxOp } from './sandbox-worker.js';
+import { createLongHttpFetch } from './long-fetch.js';
 
 export const SANDBOX_TASK_LABEL = 'kagent.knuteson.io/sandbox-task';
 const SANDBOX_PORT = 8080;
@@ -117,7 +118,7 @@ export function sandboxJob(
               command: ['node', '/app/packages/tool-gateway/dist/sandbox-worker.js'],
               env: [
                 { name: 'KAGENT_SANDBOX_TOKEN', value: token },
-                { name: 'KAGENT_SANDBOX_IDLE_SECONDS', value: String(options.idleSeconds ?? 1800) },
+                { name: 'KAGENT_SANDBOX_IDLE_SECONDS', value: String(options.idleSeconds ?? 7200) },
                 { name: 'KAGENT_SANDBOX_PORT', value: String(SANDBOX_PORT) },
               ],
               ports: [{ name: 'http', containerPort: SANDBOX_PORT }],
@@ -133,8 +134,8 @@ export function sandboxJob(
             },
           ],
           volumes: [
-            { name: 'workspace', emptyDir: { sizeLimit: '2Gi' } },
-            { name: 'tmp', emptyDir: { sizeLimit: '1Gi' } },
+            { name: 'workspace', emptyDir: { sizeLimit: '8Gi' } },
+            { name: 'tmp', emptyDir: { sizeLimit: '4Gi' } },
           ],
         },
       },
@@ -145,7 +146,7 @@ export function sandboxJob(
 export function createPodCodeRunnerFactory(
   options: PodCodeRunnerOptions,
 ): ToolGatewayCodeRunnerFactory {
-  const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const fetchImpl = options.fetch ?? createLongHttpFetch();
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const readyTimeoutMs = options.readyTimeoutMs ?? 180_000;
   const sandboxes = new Map<string, Promise<Sandbox>>();

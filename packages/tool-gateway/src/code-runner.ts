@@ -101,7 +101,7 @@ const DENIED_COMMANDS = new Set([
   'sudo',
 ]);
 
-const DEFAULT_OUTPUT_LIMIT_BYTES = 1024 * 1024;
+const DEFAULT_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024;
 
 let snippetCounter = 0;
 let commandCounter = 0;

@@ -20,7 +20,7 @@
  * land here in v0.2 — non-streaming responses are the v1 wire.
  */
 
-import { DEFAULT_BACKEND_TIMEOUT_MS } from './env.js';
+import { DEFAULT_BACKEND_TIMEOUT_MS, DEFAULT_MAX_BODY_BYTES } from './env.js';
 import { openSse } from './sse-reply.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
@@ -48,15 +48,14 @@ import type { UsageRepo } from './db/usage.js';
 import { route, queuedRequestCount, type RouterDeps } from './router.js';
 import { createOpenAIError, type ChatCompletionRequest, type ModelListResponse } from './types.js';
 
-// 8 MiB. Was 64 KiB, which silently capped every agent at ~16k tokens of
-// conversation against a 262k-context model: the overflow path destroyed
-// the socket mid-upload, so the client only ever saw an unlabeled
-// "fetch failed" (status 0). Oversized bodies now get a real 413.
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+// 64 MiB default (configurable via KAGENT_LLM_GATEWAY_MAX_BODY_BYTES). Raised from
+// 8 MiB so 512k–1M context requests never hit HTTP 413. Oversized bodies still get
+// a clean 413 without destroying the socket mid-upload.
+const MAX_BODY_BYTES = DEFAULT_MAX_BODY_BYTES;
 
 class BodyTooLargeError extends Error {
-  constructor() {
-    super(`request body exceeds ${String(MAX_BODY_BYTES)} bytes`);
+  constructor(limitBytes: number) {
+    super(`request body exceeds ${String(limitBytes)} bytes`);
   }
 }
 
@@ -145,11 +144,26 @@ export interface ServerDeps {
   readonly readinessProbe: () => Promise<boolean>;
   /** Interval of the `: ping` comment on a `stream: true` chat reply (sse-reply.ts). Tests shorten it. */
   readonly ssePingMs?: number;
+  /** Maximum request body size in bytes (defaults to `KAGENT_LLM_GATEWAY_MAX_BODY_BYTES` or 64 MiB). */
+  readonly maxBodyBytes?: number;
+}
+
+function resolveMaxBodyBytes(override: number | undefined): number {
+  if (typeof override === 'number' && Number.isInteger(override) && override > 0) {
+    return override;
+  }
+  const raw = process.env.KAGENT_LLM_GATEWAY_MAX_BODY_BYTES;
+  if (typeof raw === 'string' && raw.length > 0) {
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  return MAX_BODY_BYTES;
 }
 
 export function buildHandler(
   deps: ServerDeps,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  const maxBodyBytes = resolveMaxBodyBytes(deps.maxBodyBytes);
   return async function handle(req, res): Promise<void> {
     const url = req.url ?? '';
     const method = req.method ?? 'GET';
@@ -262,7 +276,7 @@ export function buildHandler(
       }
       let parsed: { readonly disabled: boolean };
       try {
-        parsed = parseProviderDispatchControlBody(await readJsonBody(req));
+        parsed = parseProviderDispatchControlBody(await readJsonBody(req, maxBodyBytes));
       } catch (err) {
         writeJson(res, 400, {
           error: { message: err instanceof Error ? err.message : String(err) },
@@ -286,7 +300,7 @@ export function buildHandler(
       }
       let raw: unknown;
       try {
-        raw = await readJsonBody(req);
+        raw = await readJsonBody(req, maxBodyBytes);
       } catch (err) {
         writeJson(res, 400, {
           error: { message: err instanceof Error ? err.message : String(err) },
@@ -400,7 +414,7 @@ export function buildHandler(
       });
       let body: ChatCompletionRequest;
       try {
-        body = (await readJsonBody(req)) as ChatCompletionRequest;
+        body = (await readJsonBody(req, maxBodyBytes)) as ChatCompletionRequest;
       } catch (err) {
         writeJson(
           res,
@@ -628,7 +642,7 @@ export function startServer(port: number, deps: ServerDeps): StartedServer {
 
 /* --------------------------------------------------------------------- */
 
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
+function readJsonBody(req: IncomingMessage, maxBodyBytes: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let total = 0;
     let rejected = false;
@@ -636,10 +650,10 @@ function readJsonBody(req: IncomingMessage): Promise<unknown> {
     req.on('data', (chunk: Buffer) => {
       if (rejected) return;
       total += chunk.byteLength;
-      if (total > MAX_BODY_BYTES) {
+      if (total > maxBodyBytes) {
         rejected = true;
         chunks.length = 0;
-        reject(new BodyTooLargeError());
+        reject(new BodyTooLargeError(maxBodyBytes));
         // Keep draining (no destroy) so the 413 actually reaches the client.
         req.resume();
         return;

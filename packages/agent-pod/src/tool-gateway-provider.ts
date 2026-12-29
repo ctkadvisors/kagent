@@ -12,6 +12,7 @@ import type {
   ToolResult,
 } from '@kagent/agent-loop';
 import { checkPublication } from './check-publication.js';
+import { createLongHttpFetch } from './long-fetch.js';
 import { TaskToolResultStore, type RawResultStorageOptions } from './tool-result-reference.js';
 
 import {
@@ -72,7 +73,7 @@ export class ToolGatewayProvider implements ToolProvider {
     this.maxResultChars = options.rawResultStorage?.maxContentChars;
     this.baseUrl = trimTrailingSlash(options.baseUrl);
     this.task = Object.freeze({ ...options.task });
-    this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.fetchImpl = options.fetch ?? createLongHttpFetch();
     this.capabilityJwt = options.capabilityJwt;
     const gatewayToolNames = requestedGatewayToolNames(options.tools);
     this.explicitGrantedToolNames = new Set(gatewayToolNames);

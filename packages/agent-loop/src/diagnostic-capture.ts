@@ -46,9 +46,21 @@ function capture(value: unknown, maxChars: number, redactor: (value: unknown) =>
   return text.slice(0, Math.ceil(remaining / 2)) + marker + text.slice(-Math.floor(remaining / 2));
 }
 
+export const DEFAULT_DIAGNOSTIC_MAX_CHARS = 262_144;
+
+function resolveDiagnosticMaxChars(override: number | undefined): number {
+  if (override !== undefined) return override;
+  const raw = process.env.KAGENT_DIAGNOSTIC_MAX_CHARS;
+  if (typeof raw === 'string' && raw.length > 0) {
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  return DEFAULT_DIAGNOSTIC_MAX_CHARS;
+}
+
 /** Capture actual tool arguments/results within an explicit bound, redacting before persistence. */
-export function captureDiagnostic(value: unknown, maxChars = 65_536): string {
-  return capture(value, maxChars, redactDiagnostic);
+export function captureDiagnostic(value: unknown, maxChars?: number): string {
+  return capture(value, resolveDiagnosticMaxChars(maxChars), redactDiagnostic);
 }
 
 function redactSchemaLiteral(value: unknown): unknown {
@@ -106,6 +118,6 @@ function redactSchema(input: unknown, sensitive = false): unknown {
   );
 }
 /** Preserve schema field definitions; credential defaults/examples are data, not definitions. */
-export function captureSchemaDiagnostic(value: unknown, maxChars = 65_536): string {
-  return capture(value, maxChars, redactSchema);
+export function captureSchemaDiagnostic(value: unknown, maxChars?: number): string {
+  return capture(value, resolveDiagnosticMaxChars(maxChars), redactSchema);
 }

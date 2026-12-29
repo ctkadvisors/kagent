@@ -93,7 +93,7 @@ const ANNOTATION_PROPOSED_TEMPLATE_NAME = 'kagent.knuteson.io/proposed-template-
 const ANNOTATION_PROMOTED_FROM_TASK = 'kagent.knuteson.io/promoted-from-task';
 const ANNOTATION_PROMOTED_ARTIFACT_NAME = 'kagent.knuteson.io/promoted-artifact-name';
 const ANNOTATION_PROMOTED_ARTIFACT_CHECKSUM = 'kagent.knuteson.io/promoted-artifact-checksum';
-const ACCEPTED_DISCOVERY_LIMIT = 100;
+const ACCEPTED_DISCOVERY_LIMIT = 500;
 
 /** MediaType that identifies a candidate AgentTemplate artifact. */
 const TEMPLATE_CANDIDATE_MEDIA_TYPE = 'application/x-kagent-template-candidate+yaml';

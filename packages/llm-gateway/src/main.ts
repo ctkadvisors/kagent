@@ -117,6 +117,7 @@ async function main(): Promise<void> {
       apiKeyRepo.getByHash(h),
     apiKeyRepo,
     adminToken: cfg.adminApiToken,
+    maxBodyBytes: cfg.maxBodyBytes,
     providerDispatchControl,
     // M23 — pass through optional read-only admin token. When set,
     // `/admin/capacity` + `/admin/usage` accept it as a second

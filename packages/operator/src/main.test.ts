@@ -56,8 +56,9 @@ const TOUCHED_VARS = [
   // Audit-rev2 L5 — security-context env vars (fail-closed parser).
   'KAGENT_AGENT_POD_SECURITY_CONTEXT',
   'KAGENT_AGENT_POD_CONTAINER_SECURITY_CONTEXT',
-  // Spawned agent-pod placement.
+  // Spawned agent-pod placement & resources.
   'KAGENT_AGENT_POD_NODE_SELECTOR_JSON',
+  'KAGENT_AGENT_POD_RESOURCES_JSON',
 ] as const;
 
 let snapshot: Partial<Record<(typeof TOUCHED_VARS)[number], string | undefined>>;
@@ -977,6 +978,20 @@ describe('buildJobSpecOptionsFromEnv — spawned agent-pod placement', () => {
     const opts = buildJobSpecOptionsFromEnv();
 
     expect(opts.nodeSelector).toEqual({ 'node-type': 'compute-worker' });
+  });
+
+  it('parses KAGENT_AGENT_POD_RESOURCES_JSON into BuildJobSpecOptions.resources and ignores malformed JSON', () => {
+    process.env.KAGENT_AGENT_POD_RESOURCES_JSON = JSON.stringify({
+      requests: { cpu: '500m', memory: '1Gi' },
+      limits: { cpu: '4000m', memory: '4Gi' },
+    });
+    expect(buildJobSpecOptionsFromEnv().resources).toEqual({
+      requests: { cpu: '500m', memory: '1Gi' },
+      limits: { cpu: '4000m', memory: '4Gi' },
+    });
+
+    process.env.KAGENT_AGENT_POD_RESOURCES_JSON = 'not-json';
+    expect(buildJobSpecOptionsFromEnv().resources).toBeUndefined();
   });
 });
 

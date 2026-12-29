@@ -288,8 +288,8 @@ it('refuses an earlier probe sharing the final URI, and contradictory current ad
   expect((await current.post(accepted(), { reconcileAccepted: true })).status).toBe(409);
 });
 
-it('bounds discovery to 100 latest sources and rejects conflicting query identities', async () => {
-  const tasks = Array.from({ length: 101 }, (_, index) => {
+it('bounds discovery to 500 latest sources and rejects conflicting query identities', async () => {
+  const tasks = Array.from({ length: 501 }, (_, index) => {
     const value = accepted();
     value.metadata.name += '-' + index;
     value.status!.completedAt = new Date(
@@ -304,7 +304,7 @@ it('bounds discovery to 100 latest sources and rejects conflicting query identit
   const result = (await (
     await s.app.request('/?candidates=true&acceptedForTemplate=' + NAME)
   ).json()) as { items: Array<{ taskRef: { name: string } }>; hasMore: boolean };
-  expect(result.items).toHaveLength(100);
+  expect(result.items).toHaveLength(500);
   expect(result.items[0]?.taskRef.name).toBe(tasks.at(-1)!.metadata.name);
   expect(result.hasMore).toBe(true);
   expect((await s.app.request('/?acceptedForTemplate=' + NAME)).status).toBe(400);
