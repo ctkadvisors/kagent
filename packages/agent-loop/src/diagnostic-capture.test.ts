@@ -82,10 +82,24 @@ describe('interrupted operations', () => {
 
 it('bounds oversize diagnostic output explicitly and redacts secrets before truncation', async () => {
   const { captureDiagnostic } = await import('./diagnostic-capture.js');
-  const safe = captureDiagnostic({ password: 'hidden', output: '\\'.repeat(100_000) });
-  expect(safe.length).toBeLessThanOrEqual(65_536);
+  const safe = captureDiagnostic({ password: 'hidden', output: '\\'.repeat(200_000) });
+  expect(safe.length).toBeLessThanOrEqual(262_144);
   expect(safe).toContain('truncated');
   expect(safe).not.toContain('hidden');
+});
+
+it('allows overriding diagnostic capture max chars via KAGENT_DIAGNOSTIC_MAX_CHARS', async () => {
+  const { captureDiagnostic } = await import('./diagnostic-capture.js');
+  const prev = process.env.KAGENT_DIAGNOSTIC_MAX_CHARS;
+  process.env.KAGENT_DIAGNOSTIC_MAX_CHARS = '1024';
+  try {
+    const safe = captureDiagnostic('a'.repeat(5000));
+    expect(safe.length).toBeLessThanOrEqual(1024);
+    expect(safe).toContain('truncated');
+  } finally {
+    if (prev === undefined) delete process.env.KAGENT_DIAGNOSTIC_MAX_CHARS;
+    else process.env.KAGENT_DIAGNOSTIC_MAX_CHARS = prev;
+  }
 });
 
 it('redacts credentials embedded in schema/transport error text', async () => {

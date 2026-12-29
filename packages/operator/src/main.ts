@@ -80,7 +80,12 @@ import { buildKubernetesChannelControllerStore } from './channel-controller.js';
 import { startChannelGatewayServer } from './channel-gateway.js';
 import { StubDispatcher, type Dispatcher } from './dispatcher.js';
 import { detectJobFailure, detectPodFailure } from './failure-detector.js';
-import { jobNameForTask, type BuildJobSpecOptions, type EnvVarSpec } from './job-spec.js';
+import {
+  jobNameForTask,
+  parseAgentPodResourcesEnv,
+  type BuildJobSpecOptions,
+  type EnvVarSpec,
+} from './job-spec.js';
 import type { ModelClassEntry, ModelClassMap } from './model-class-resolver.js';
 import { createJobPodInformer, parentTaskRef } from './job-watch.js';
 import { loadKubeConfig, makeBatchApi, makeCustomObjectsApi, mergePatchOptions } from './k8s.js';
@@ -687,6 +692,7 @@ export function buildJobSpecOptionsFromEnv(): BuildJobSpecOptions {
     'KAGENT_AGENT_POD_NODE_SELECTOR_JSON',
     env.KAGENT_AGENT_POD_NODE_SELECTOR_JSON,
   );
+  const agentPodResources = parseAgentPodResourcesEnv(env.KAGENT_AGENT_POD_RESOURCES_JSON);
 
   // RuntimeClass mapping per Agent.spec.sandboxProfile (WS-C). Helm
   // values `agentPod.runtimeClasses.{default,strict}` plumb through as
@@ -741,6 +747,7 @@ export function buildJobSpecOptionsFromEnv(): BuildJobSpecOptions {
     ...(podSecurityContext !== undefined && { podSecurityContext }),
     ...(containerSecurityContext !== undefined && { containerSecurityContext }),
     ...(agentPodNodeSelector !== undefined && { nodeSelector: agentPodNodeSelector }),
+    ...(agentPodResources !== undefined && { resources: agentPodResources }),
     ...(runtimeClassesMap !== undefined && { runtimeClasses: runtimeClassesMap }),
     ...(extraEnv.length > 0 && { extraEnv }),
     // Phase-2 modelClass — always thread through, even when empty. The

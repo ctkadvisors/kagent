@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { AgentExecutor, compactConversation } from './executor.js';
+import { AgentExecutor, KEEP_RECENT_TOOL_RESULTS, compactConversation } from './executor.js';
 import { AgentRegistry } from './registry.js';
 import type { ChatMessage, ChatRequest, ChatResult, LLMClient } from './llm-client.js';
 import type { ToolProvider } from './tool-provider.js';
@@ -109,7 +109,7 @@ describe('AgentExecutor RSI harness fixes', () => {
         content: 'HEAD_SHA_12345 ' + 'M'.repeat(4000) + ' EXIT_CODE_0_TAIL',
       },
     ];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < KEEP_RECENT_TOOL_RESULTS; i++) {
       msgs.push({
         role: 'assistant',
         content: `recent ${String(i)}`,
@@ -117,7 +117,7 @@ describe('AgentExecutor RSI harness fixes', () => {
       });
       msgs.push({ role: 'tool', tool_call_id: `r${String(i)}`, name: 'noop', content: 'ok' });
     }
-    const compacted = compactConversation(msgs, 2000, 0.25);
+    const compacted = compactConversation(msgs, 1500, 0.25);
     expect(compacted).toBeGreaterThan(0);
     // Old reasoning was stripped to reclaim space
     expect(msgs[2]?.reasoning).toBeUndefined();

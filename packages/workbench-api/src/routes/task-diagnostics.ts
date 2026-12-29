@@ -88,8 +88,8 @@ export function taskDiagnosticsRoute(deps: TaskDiagnosticsDeps): Hono {
               name: pod.metadata.name,
               container: container.name,
               previous,
-              tailLines: 200,
-              limitBytes: 65_536,
+              tailLines: 500,
+              limitBytes: 262_144,
               timestamps: true,
             });
             logs.push({

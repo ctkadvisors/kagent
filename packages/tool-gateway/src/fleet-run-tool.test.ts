@@ -25,8 +25,12 @@ describe('fleet.run_tool', () => {
       "sha must be the folder's 40-hex commit, got null",
     );
     expect(
-      parseFleetRunToolArgs({ folder: '2026-09-26-egressmeter', sha: SHA, run: 'x'.repeat(4001) }),
-    ).toBe('run must be a command of 1..4000 chars, got 4001');
+      parseFleetRunToolArgs({
+        folder: '2026-09-26-egressmeter',
+        sha: SHA,
+        run: 'x'.repeat(16_001),
+      }),
+    ).toBe('run must be a command of 1..16000 chars, got 16001');
     // a delivery's chained command (219 chars on 2026-10-13) runs verbatim
     expect(
       parseFleetRunToolArgs({ folder: '2026-09-26-egressmeter', sha: SHA, run: 'x'.repeat(219) }),

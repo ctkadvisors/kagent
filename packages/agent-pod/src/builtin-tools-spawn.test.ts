@@ -299,7 +299,7 @@ describe('spawn_child_task', () => {
     expect(runConfigSchema).toMatchObject({
       type: 'object',
       properties: {
-        maxIterations: { type: 'integer', minimum: 1, maximum: 100 },
+        maxIterations: { type: 'integer', minimum: 1, maximum: 300 },
       },
     });
 
@@ -318,7 +318,7 @@ describe('spawn_child_task', () => {
     });
   });
 
-  it.each([0, 101, 1.5])('rejects invalid child maxIterations %s', async (maxIterations) => {
+  it.each([0, 301, 1.5])('rejects invalid child maxIterations %s', async (maxIterations) => {
     const k8s = makeFakeK8s();
     const provider = buildSpawnToolProvider({
       parent: PARENT,
@@ -338,7 +338,7 @@ describe('spawn_child_task', () => {
     expect(k8s.creates).toHaveLength(0);
   });
 
-  it.each([1, 100])(
+  it.each([1, 300])(
     'forwards maxIterations boundary %s without a timeout',
     async (maxIterations) => {
       const k8s = makeFakeK8s();

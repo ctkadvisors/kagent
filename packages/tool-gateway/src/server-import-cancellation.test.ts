@@ -8,6 +8,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { DEFAULT_CODE_TIMEOUT_MS } from '@kagent/dto';
 import { LocalCodeRunner } from './code-runner.js';
 import { ToolGatewayHttpHandler } from './http-server.js';
 import { handleNodeRequest } from './server.js';
@@ -95,7 +96,7 @@ it('counts import time against the existing default code timeout', async () => {
   let now = Date.now();
   const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
   runner.writeFiles = () => {
-    now += 31_000;
+    now += DEFAULT_CODE_TIMEOUT_MS + 1_000;
     return Promise.resolve();
   };
   const execute = vi.spyOn(runner, 'executeCode').mockResolvedValue(complete);

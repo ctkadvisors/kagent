@@ -1498,3 +1498,45 @@ describe('explicit task execution deadline', () => {
     );
   });
 });
+
+describe('agent-pod container resources', () => {
+  it('uses raised defaults (256Mi/2Gi memory, 100m/2000m cpu) when unconfigured', () => {
+    const prev = process.env.KAGENT_AGENT_POD_RESOURCES_JSON;
+    delete process.env.KAGENT_AGENT_POD_RESOURCES_JSON;
+    try {
+      const job = buildJobSpec(sampleAgent, sampleTask);
+      expect(job.spec!.template.spec!.containers[0]!.resources).toEqual({
+        requests: { cpu: '100m', memory: '256Mi' },
+        limits: { cpu: '2000m', memory: '2Gi' },
+      });
+    } finally {
+      if (prev === undefined) delete process.env.KAGENT_AGENT_POD_RESOURCES_JSON;
+      else process.env.KAGENT_AGENT_POD_RESOURCES_JSON = prev;
+    }
+  });
+
+  it('honors KAGENT_AGENT_POD_RESOURCES_JSON override and falls back cleanly on malformed JSON', () => {
+    const prev = process.env.KAGENT_AGENT_POD_RESOURCES_JSON;
+    try {
+      process.env.KAGENT_AGENT_POD_RESOURCES_JSON = JSON.stringify({
+        requests: { cpu: '250m', memory: '512Mi' },
+        limits: { cpu: '4000m', memory: '4Gi' },
+      });
+      const overridden = buildJobSpec(sampleAgent, sampleTask);
+      expect(overridden.spec!.template.spec!.containers[0]!.resources).toEqual({
+        requests: { cpu: '250m', memory: '512Mi' },
+        limits: { cpu: '4000m', memory: '4Gi' },
+      });
+
+      process.env.KAGENT_AGENT_POD_RESOURCES_JSON = '{not valid json';
+      const fallback = buildJobSpec(sampleAgent, sampleTask);
+      expect(fallback.spec!.template.spec!.containers[0]!.resources).toEqual({
+        requests: { cpu: '100m', memory: '256Mi' },
+        limits: { cpu: '2000m', memory: '2Gi' },
+      });
+    } finally {
+      if (prev === undefined) delete process.env.KAGENT_AGENT_POD_RESOURCES_JSON;
+      else process.env.KAGENT_AGENT_POD_RESOURCES_JSON = prev;
+    }
+  });
+});

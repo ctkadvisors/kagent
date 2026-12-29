@@ -18,6 +18,7 @@ import type {
   V1ConfigMap,
   V1Job,
   V1PodSecurityContext,
+  V1ResourceRequirements,
   V1SecurityContext,
   V1Volume,
   V1VolumeMount,
@@ -299,6 +300,12 @@ export interface BuildJobSpecOptions {
    */
   readonly nodeSelector?: Readonly<Record<string, string>>;
   /**
+   * Optional resource requests/limits for the spawned agent container.
+   * When omitted, falls back to `KAGENT_AGENT_POD_RESOURCES_JSON` (if set
+   * and valid) and then to {@link DEFAULT_AGENT_POD_RESOURCES}.
+   */
+  readonly resources?: V1ResourceRequirements;
+  /**
    * Extra env vars appended to the agent-pod container after the
    * KAGENT_TASK_*, KAGENT_AGENT_* defaults. Used by the operator to
    * plumb agent-pod runtime config (e.g. KAGENT_LITELLM_BASE_URL,
@@ -462,6 +469,76 @@ export interface BuildJobSpecOptions {
    * rather than silently stamping an empty `KAGENT_AGENT_MODEL` env.
    */
   readonly modelClassMap?: ModelClassMap;
+}
+
+/** Default container resources for spawned agent-pods. */
+export const DEFAULT_AGENT_POD_RESOURCES: V1ResourceRequirements = {
+  requests: { cpu: '100m', memory: '256Mi' },
+  limits: { cpu: '2000m', memory: '2Gi' },
+};
+
+/**
+ * Parse `KAGENT_AGENT_POD_RESOURCES_JSON` into a `V1ResourceRequirements`
+ * object. Returns `undefined` (falling back cleanly to
+ * {@link DEFAULT_AGENT_POD_RESOURCES}) when unset, empty, or malformed.
+ */
+export function parseAgentPodResourcesEnv(
+  raw: string | undefined,
+): V1ResourceRequirements | undefined {
+  if (typeof raw !== 'string' || raw.trim().length === 0) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    console.warn(
+      `[operator/job-spec] KAGENT_AGENT_POD_RESOURCES_JSON is not valid JSON; falling back to defaults: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return undefined;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    console.warn(
+      '[operator/job-spec] KAGENT_AGENT_POD_RESOURCES_JSON must be a JSON object; falling back to defaults',
+    );
+    return undefined;
+  }
+  const obj = parsed as Record<string, unknown>;
+  const parseQuantityMap = (value: unknown, field: string): Record<string, string> | undefined => {
+    if (value === undefined) return undefined;
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      console.warn(
+        `[operator/job-spec] KAGENT_AGENT_POD_RESOURCES_JSON.${field} must be an object of quantity strings; falling back to defaults`,
+      );
+      return undefined;
+    }
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) return undefined;
+    const out: Record<string, string> = {};
+    for (const [k, v] of entries) {
+      if (typeof v !== 'string' || v.trim().length === 0) {
+        console.warn(
+          `[operator/job-spec] KAGENT_AGENT_POD_RESOURCES_JSON.${field}.${k} must be a non-empty string; falling back to defaults`,
+        );
+        return undefined;
+      }
+      out[k] = v;
+    }
+    return out;
+  };
+  const requests =
+    obj.requests !== undefined ? parseQuantityMap(obj.requests, 'requests') : undefined;
+  if (obj.requests !== undefined && requests === undefined) return undefined;
+  const limits = obj.limits !== undefined ? parseQuantityMap(obj.limits, 'limits') : undefined;
+  if (obj.limits !== undefined && limits === undefined) return undefined;
+  if (requests === undefined && limits === undefined) {
+    console.warn(
+      '[operator/job-spec] KAGENT_AGENT_POD_RESOURCES_JSON must declare requests and/or limits; falling back to defaults',
+    );
+    return undefined;
+  }
+  return {
+    ...(requests !== undefined && { requests }),
+    ...(limits !== undefined && { limits }),
+  };
 }
 
 /** Default pod security context applied when caller doesn't override. */
@@ -997,12 +1074,13 @@ export function buildJobSpec(agent: Agent, task: AgentTask, opts: BuildJobSpecOp
             ...(containerVolumeMounts.length > 0 && {
               volumeMounts: containerVolumeMounts,
             }),
-            // Resources are tunable via Helm values in operator chart;
-            // the spec here is a defensible default for v0.1.
-            resources: {
-              requests: { cpu: '100m', memory: '128Mi' },
-              limits: { cpu: '1000m', memory: '512Mi' },
-            },
+            // Resources are tunable via BuildJobSpecOptions.resources or
+            // KAGENT_AGENT_POD_RESOURCES_JSON (Helm agentPod.resources),
+            // falling back cleanly to DEFAULT_AGENT_POD_RESOURCES.
+            resources:
+              opts.resources ??
+              parseAgentPodResourcesEnv(process.env.KAGENT_AGENT_POD_RESOURCES_JSON) ??
+              DEFAULT_AGENT_POD_RESOURCES,
           },
         ],
       },

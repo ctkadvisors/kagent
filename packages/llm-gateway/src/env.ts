@@ -50,6 +50,8 @@
  *   PORT                       (default 4000)
  *   BACKEND_TIMEOUT_MS         (default 7200000) hard cap on one backend call
  *   BACKEND_IDLE_TIMEOUT_MS    (default 600000) longest silence on a streamed backend call
+ *   KAGENT_LLM_GATEWAY_MAX_BODY_BYTES
+ *                              (default 67108864 = 64 MiB) max HTTP request body size
  *   MODEL_ENDPOINT_NAMESPACE   (default 'kagent-system')
  *   KAGENT_LLM_GATEWAY_PROVIDER_DISPATCH_DISABLED
  *                              (default false) — hard kill switch:
@@ -141,6 +143,8 @@ export interface GatewayConfig {
   readonly backendTimeoutMs: number;
   /** Longest silence tolerated on a streamed backend call: queueing plus prefill, then the gap between tokens. */
   readonly backendIdleTimeoutMs: number;
+  /** Maximum HTTP request body size accepted by the gateway server (default 64 MiB). */
+  readonly maxBodyBytes: number;
   readonly modelEndpointNamespace: string;
   readonly providerDispatchDisabled: boolean;
   readonly providerFailureBackoffThreshold: number;
@@ -154,6 +158,7 @@ const DEFAULT_PORT = 4000;
 // below, not this cap, is what catches a dead backend.
 export const DEFAULT_BACKEND_TIMEOUT_MS = 7_200_000;
 const DEFAULT_BACKEND_IDLE_TIMEOUT_MS = 600_000;
+export const DEFAULT_MAX_BODY_BYTES = 64 * 1024 * 1024;
 const DEFAULT_NAMESPACE = 'kagent-system';
 const DEFAULT_PROVIDER_FAILURE_BACKOFF_THRESHOLD = 3;
 const DEFAULT_PROVIDER_FAILURE_BACKOFF_SECONDS = 300;
@@ -255,6 +260,11 @@ export function parseEnv(env: NodeJS.ProcessEnv): GatewayConfig {
     DEFAULT_BACKEND_IDLE_TIMEOUT_MS,
     'BACKEND_IDLE_TIMEOUT_MS',
   );
+  const maxBodyBytes = parsePositiveInt(
+    env.KAGENT_LLM_GATEWAY_MAX_BODY_BYTES,
+    DEFAULT_MAX_BODY_BYTES,
+    'KAGENT_LLM_GATEWAY_MAX_BODY_BYTES',
+  );
   const modelEndpointNamespace = (env.MODEL_ENDPOINT_NAMESPACE ?? DEFAULT_NAMESPACE).trim();
   const providerDispatchDisabled = parseBoolean(
     env.KAGENT_LLM_GATEWAY_PROVIDER_DISPATCH_DISABLED,
@@ -281,6 +291,7 @@ export function parseEnv(env: NodeJS.ProcessEnv): GatewayConfig {
     port,
     backendTimeoutMs,
     backendIdleTimeoutMs,
+    maxBodyBytes,
     modelEndpointNamespace:
       modelEndpointNamespace.length > 0 ? modelEndpointNamespace : DEFAULT_NAMESPACE,
     providerDispatchDisabled,

@@ -98,6 +98,9 @@ function event(value: unknown, runId: string): DiagnosticEvent | undefined {
     ...(o.usage !== undefined && { usage: o.usage }),
   };
 }
+const LANGFUSE_READ_TIMEOUT_MS = 45_000;
+const LANGFUSE_MAX_PAGE_BYTES = 32 * 1024 * 1024;
+
 /**
  * The installed Langfuse v3 observations API supports traceId + page/limit.
  * Page upstream before selecting the requested run/sequence window: a trace
@@ -134,11 +137,12 @@ export class LangfuseTraceReader implements TaskTraceReader {
       hasMore: false,
     };
     try {
-      const signal = AbortSignal.timeout(10_000);
+      const signal = AbortSignal.timeout(LANGFUSE_READ_TIMEOUT_MS);
       let pageSize = 50;
       let page = 1;
+      let consumedItems = 0;
       let observed = false;
-      let matching: DiagnosticEvent[] = [];
+      const matching: DiagnosticEvent[] = [];
       while (true) {
         signal.throwIfAborted();
         const url = new URL(`${this.baseUrl}/api/public/observations`);
@@ -165,7 +169,7 @@ export class LangfuseTraceReader implements TaskTraceReader {
             const chunk = await reader.read();
             if (chunk.done) break;
             size += chunk.value.byteLength;
-            if (size > 8 * 1024 * 1024) {
+            if (size > LANGFUSE_MAX_PAGE_BYTES) {
               await reader.cancel();
               break;
             }
@@ -174,14 +178,14 @@ export class LangfuseTraceReader implements TaskTraceReader {
         } finally {
           reader.releaseLock();
         }
-        if (size > 8 * 1024 * 1024) {
+        if (size > LANGFUSE_MAX_PAGE_BYTES) {
           if (pageSize === 1)
             return { ...empty, state: 'unavailable', reason: 'trace-response-too-large' };
-          // Offset pages depend on the page size. Restart to avoid skipping rows.
+          // Recompute the 1-indexed page for the smaller pageSize from the
+          // number of upstream items already consumed so we neither skip rows
+          // nor blindly re-fetch already-processed pages from page 1.
           pageSize = Math.max(1, Math.floor(pageSize / 2));
-          page = 1;
-          observed = false;
-          matching = [];
+          page = Math.floor(consumedItems / pageSize) + 1;
           continue;
         }
         const body = record(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown);
@@ -206,6 +210,7 @@ export class LangfuseTraceReader implements TaskTraceReader {
           matching.sort((a, b) => a.sequence - b.sequence);
           if (matching.length > input.limit + 1) matching.pop();
         }
+        consumedItems = Math.max(consumedItems, (page - 1) * pageSize + body.data.length);
         if (page >= Number(meta.totalPages)) break;
         page += 1;
       }

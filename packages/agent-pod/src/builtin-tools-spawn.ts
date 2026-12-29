@@ -30,10 +30,10 @@
  *      addressed Agents materialized by ensure_agent_from_template
  *      without enumerating their names)
  *   4. concurrent direct children < parent's maxConcurrentChildren
- *   5. originalUserMessage ≤ 32KB
+ *   5. originalUserMessage ≤ 128KB
  *   6. runConfig.timeoutSeconds clamped to remaining parent budget
  *      (prevents child-outlives-parent pathology)
- *   7. runConfig.maxIterations is an integer in [1, 100]
+ *   7. runConfig.maxIterations is an integer in [1, 300]
  */
 
 import type { ContentBlock } from '@kagent/agent-loop';
@@ -46,8 +46,8 @@ import type { AgentSpecEnv } from './env.js';
 import { FROM_TEMPLATE_LABEL } from './k8s-task-creator.js';
 import type { ChildTaskInput, K8sTaskCreator, ParentIdentity } from './k8s-task-creator.js';
 
-/** 32 KB cap on `originalUserMessage` per AGENT-SELF-SERVICE.md §4.4 #5. */
-export const SPAWN_CHILD_MAX_MESSAGE_BYTES = 32_768;
+/** 128 KiB cap on `originalUserMessage`. */
+export const SPAWN_CHILD_MAX_MESSAGE_BYTES = 131_072;
 
 /** Default direct-child concurrency cap when `Agent.spec.maxConcurrentChildren` is unset. */
 export const DEFAULT_MAX_CONCURRENT_CHILDREN = 10;
@@ -212,7 +212,7 @@ export function defineSpawnChildTask(deps: SpawnToolDeps): InProcessToolDefiniti
           type: 'object',
           properties: {
             timeoutSeconds: { type: 'integer', minimum: 1, maximum: 86_400 },
-            maxIterations: { type: 'integer', minimum: 1, maximum: 100 },
+            maxIterations: { type: 'integer', minimum: 1, maximum: 300 },
           },
         },
         payload: {
@@ -513,9 +513,9 @@ function parseSpawnArgs(raw: Record<string, unknown>): SpawnArgs {
         typeof rc.maxIterations !== 'number' ||
         !Number.isInteger(rc.maxIterations) ||
         rc.maxIterations < 1 ||
-        rc.maxIterations > 100
+        rc.maxIterations > 300
       ) {
-        throw new Error('spawn_child_task: runConfig.maxIterations must be an integer in [1, 100]');
+        throw new Error('spawn_child_task: runConfig.maxIterations must be an integer in [1, 300]');
       }
       maxIterations = rc.maxIterations;
     }

@@ -246,7 +246,7 @@ export interface RunInput<TType extends string = string> {
   /** Optional caller-supplied run id. Auto-generated via `randomUUID()` if omitted. */
   runId?: string;
   /**
-   * Override the constructor's `defaultMaxIterations` (which itself defaults to 8 — D-12).
+   * Override the constructor's `defaultMaxIterations` (which itself defaults to 30).
    * A run that uses every iteration gets one more, tool-less call to answer (ANSWER_TURN_NOTE).
    */
   maxIterations?: number;
@@ -342,7 +342,7 @@ export interface RunInput<TType extends string = string> {
  *
  * `toolProviders` is wrapped into a `ToolProviderRegistry` internally.
  * `sinks` defaults to empty (in-memory `traces` is always populated regardless).
- * `defaultMaxIterations` defaults to 8 per D-12.
+ * `defaultMaxIterations` defaults to 30.
  */
 export interface AgentExecutorOptions<
   TType extends string = string,
@@ -405,7 +405,7 @@ export const DEFAULT_TOOL_GUARDS: {
   readonly maxCallsPerTool: number | undefined;
   readonly maxToolResultChars: number;
 } = {
-  maxIdenticalCalls: 2,
+  maxIdenticalCalls: 4,
   maxCallsPerTool: undefined,
   maxToolResultChars: 16_000,
 };
@@ -430,11 +430,11 @@ export const DEFAULT_TOOL_GUARDS: {
  * exchanges, down to `FIT_TO`; system and user messages and the latest
  * exchange always stay.
  */
-export const COMPACT_AT = 0.6;
-export const COMPACT_TO = 0.45;
-export const KEEP_RECENT_TOOL_RESULTS = 6;
+export const COMPACT_AT = 0.78;
+export const COMPACT_TO = 0.62;
+export const KEEP_RECENT_TOOL_RESULTS = 12;
 /** Under the 0.95 refusal line, with room for the estimate to be off. */
-export const FIT_AT = 0.85;
+export const FIT_AT = 0.88;
 export const FIT_TO = 0.75;
 
 /**
@@ -460,7 +460,7 @@ export function conversationChars(messages: readonly ChatMessage[]): number {
 
 const COMPACTED_ARGS_KEY = '__compacted';
 /** Arguments shorter than this stay: a stub would not be smaller. */
-const COMPACT_ARGS_OVER_CHARS = 200;
+const COMPACT_ARGS_OVER_CHARS = 500;
 
 /**
  * Compacts in place; returns how many items were stubbed. Eligible items, largest
@@ -711,7 +711,7 @@ export class AgentExecutor<TType extends string = string, TPhase extends string 
     this.registry = options.registry;
     this.llm = options.llm;
     this.sinks = options.sinks ?? [];
-    this.defaultMaxIterations = options.defaultMaxIterations ?? 8;
+    this.defaultMaxIterations = options.defaultMaxIterations ?? 30;
     this.maxRetries = rp?.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.backoffSchedule =
       rp?.backoffSchedule && rp.backoffSchedule.length > 0

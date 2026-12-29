@@ -143,7 +143,7 @@ export function parseToolGatewayServerConfig(
     config.sandbox = {
       image: sandboxImage,
       namespace: nonEmpty(env.KAGENT_TOOL_GATEWAY_SANDBOX_NAMESPACE) ?? 'default',
-      idleSeconds: parsePositiveInteger(env.KAGENT_TOOL_GATEWAY_SANDBOX_IDLE_SECONDS, 1800),
+      idleSeconds: parsePositiveInteger(env.KAGENT_TOOL_GATEWAY_SANDBOX_IDLE_SECONDS, 7200),
       ...(runtimeClassName !== undefined && { runtimeClassName }),
       ...(resources !== undefined && {
         resources: JSON.parse(resources) as Record<string, unknown>,
@@ -317,6 +317,11 @@ export async function startToolGatewayServer(
   const server = createServer((req, res) => {
     void handleNodeRequest(handler, req, res);
   });
+  // Disable Node 22's 300 s default request timeout and 60 s headers timeout
+  // so long-running fleet.run_tool / code_interpreter calls are bounded by
+  // caller AbortSignal / tool timeoutMs instead of a hidden server cliff.
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
 
   await new Promise<void>((resolve) => {
     server.listen(config.port, resolve);

@@ -51,7 +51,7 @@ export const CHECKPOINT_SCHEMA = 'kagent-checkpoint/v1';
 export const CHECKPOINT_NAME = `${RESERVED_DIR}/checkpoint.json`;
 export const CHECKPOINT_MEDIA_TYPE = 'application/x-kagent-checkpoint+json';
 /** A conversation that fits a model window is far below this; a larger file is not loaded. */
-export const CHECKPOINT_MAX_BYTES = 16 * 1024 * 1024;
+export const CHECKPOINT_MAX_BYTES = 64 * 1024 * 1024;
 
 export interface Checkpoint {
   readonly schema: typeof CHECKPOINT_SCHEMA;

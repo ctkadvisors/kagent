@@ -15,7 +15,7 @@
 import { CODE_SANDBOX_MAX_BODY_BYTES } from '@kagent/dto';
 
 import { timingSafeEqual } from 'node:crypto';
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
 
 import { LocalCodeRunner } from './code-runner.js';
 
@@ -81,28 +81,7 @@ export function createSandboxHandler(
   };
 }
 
-export function main(env: NodeJS.ProcessEnv = process.env): void {
-  const token = env.KAGENT_SANDBOX_TOKEN;
-  if (token === undefined || token.length < 32) {
-    console.error('[sandbox] KAGENT_SANDBOX_TOKEN missing or short; refusing to start');
-    process.exit(2);
-  }
-  const port = Number.parseInt(env.KAGENT_SANDBOX_PORT ?? '8080', 10);
-  const idleMs = Number.parseInt(env.KAGENT_SANDBOX_IDLE_SECONDS ?? '1800', 10) * 1000;
-  // Agent code gets a minimal env: nothing of the pod's, least of all the token.
-  const runner = new LocalCodeRunner({
-    workspaceDir: env.KAGENT_SANDBOX_WORKSPACE ?? '/workspace',
-    env: {
-      HOME: '/workspace',
-      TMPDIR: '/tmp',
-      LANG: 'C.UTF-8',
-      PATH: env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    },
-  });
-  let last = Date.now();
-  const handle = createSandboxHandler(runner, token, () => {
-    last = Date.now();
-  });
+export function createSandboxServer(handle: ReturnType<typeof createSandboxHandler>): Server {
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -127,6 +106,36 @@ export function main(env: NodeJS.ProcessEnv = process.env): void {
       });
     });
   });
+  // Disable Node 22's 300 s default request timeout and 60 s headers timeout
+  // so long-running sandbox code executions are governed by execution timeoutMs.
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
+  return server;
+}
+
+export function main(env: NodeJS.ProcessEnv = process.env): void {
+  const token = env.KAGENT_SANDBOX_TOKEN;
+  if (token === undefined || token.length < 32) {
+    console.error('[sandbox] KAGENT_SANDBOX_TOKEN missing or short; refusing to start');
+    process.exit(2);
+  }
+  const port = Number.parseInt(env.KAGENT_SANDBOX_PORT ?? '8080', 10);
+  const idleMs = Number.parseInt(env.KAGENT_SANDBOX_IDLE_SECONDS ?? '7200', 10) * 1000;
+  // Agent code gets a minimal env: nothing of the pod's, least of all the token.
+  const runner = new LocalCodeRunner({
+    workspaceDir: env.KAGENT_SANDBOX_WORKSPACE ?? '/workspace',
+    env: {
+      HOME: '/workspace',
+      TMPDIR: '/tmp',
+      LANG: 'C.UTF-8',
+      PATH: env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    },
+  });
+  let last = Date.now();
+  const handle = createSandboxHandler(runner, token, () => {
+    last = Date.now();
+  });
+  const server = createSandboxServer(handle);
   server.listen(port, () => console.log(`[sandbox] listening on :${String(port)}`));
   // Idle: exit 0 so the Job completes and its TTL removes it.
   setInterval(() => {

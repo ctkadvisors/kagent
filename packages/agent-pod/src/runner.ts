@@ -26,7 +26,6 @@
 
 import {
   AgentExecutor,
-  DEFAULT_TOOL_GUARDS,
   AgentRegistry,
   computeQualityFlags,
   type ChatMessage,
@@ -123,14 +122,17 @@ export const DEFAULT_TASK_TIMEOUT_SECONDS = 1800;
 
 /**
  * Scale the per-tool-result character cap to the model's context window so
- * large-window local models (e.g. 262k Qwen4) are not artificially chopped
- * at 16 KB while keeping the 16 KB guard for smaller/unknown windows.
+ * large-window models are not artificially chopped while keeping a sensible
+ * guard for smaller/unknown windows.
  */
 export function effectiveMaxToolResultChars(contextWindowTokens: number | undefined): number {
-  if (contextWindowTokens !== undefined && contextWindowTokens >= 128_000) {
-    return 64_000;
+  if (contextWindowTokens !== undefined && contextWindowTokens >= 512_000) {
+    return 131_072;
   }
-  return DEFAULT_TOOL_GUARDS.maxToolResultChars;
+  if (contextWindowTokens !== undefined && contextWindowTokens >= 128_000) {
+    return 65_536;
+  }
+  return 32_000;
 }
 
 /**

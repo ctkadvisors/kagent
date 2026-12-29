@@ -85,10 +85,10 @@ describe('compactConversation', () => {
   });
 
   it('stubs the largest results first, so a short early reading survives', () => {
-    const msgs = conversation(20);
+    const msgs = conversation(24);
     const reading = JSON.stringify({ active: 153, measured_success: 8, cited: 217 }).padEnd(291);
     msgs[3] = { ...msgs[3]!, content: reading }; // the first result, the oldest
-    expect(compactConversation(msgs, 20_000)).toBeGreaterThan(0);
+    expect(compactConversation(msgs, 24_000)).toBeGreaterThan(0);
     expect(msgs[3]?.content).toBe(reading);
     expect(msgs[5]?.content).toContain('[compacted: an earlier tool result of echo (4000 chars)');
   });
@@ -222,7 +222,7 @@ describe('compactConversation', () => {
       msgs.push({ role: 'tool', content: 'ok', tool_call_id: `c${String(i)}`, name: 'code' });
     }
     // ~88k chars of arguments and almost no tool-result text: the old estimate saw nothing.
-    const compacted = compactConversation(msgs, 40_000);
+    const compacted = compactConversation(msgs, 28_000);
     expect(compacted).toBeGreaterThan(0);
     const calls = msgs.filter((m) => m.role === 'assistant');
     const first = calls[0]?.tool_calls?.[0]?.args as Record<string, unknown>;
@@ -234,11 +234,11 @@ describe('compactConversation', () => {
 
   it("removes enough for the backend's real count even when the estimate is low", () => {
     const msgs = conversation(20); // estimate ~20k tokens at 0.25
-    // The backend says the last prompt was 70k tokens on a 100k window (over 60%);
+    // The backend says the last prompt was 85k tokens on a 100k window (over 78%);
     // the estimate alone would do nothing.
     expect(compactConversation(conversation(20), 100_000)).toBe(0);
-    const compacted = compactConversation(msgs, 100_000, 0.25, 70_000);
-    // must remove (70k - 45k) / 0.25 = 100k chars: everything eligible goes
+    const compacted = compactConversation(msgs, 100_000, 0.25, 85_000);
+    // must remove (85k - 62k) / 0.25 = 92k chars: everything eligible goes
     expect(compacted).toBe(20 - KEEP_RECENT_TOOL_RESULTS);
   });
 });
@@ -261,13 +261,15 @@ describe('AgentExecutor — tool guards', () => {
     registry.register(chatAgent);
   });
 
-  it('refuses the third identical call and the model answers with what it has', async () => {
+  it('refuses the fifth identical call and the model answers with what it has', async () => {
     const provider = echoProvider('nothing here');
     const llm = makeStubLLM({
       scriptedChat: [
         call('c1', 'same'),
         call('c2', 'same'),
         call('c3', 'same'),
+        call('c4', 'same'),
+        call('c5', 'same'),
         { content: 'ok, giving up' },
       ],
     });
@@ -278,12 +280,12 @@ describe('AgentExecutor — tool guards', () => {
       maxIterations: 8,
     });
     expect(result.status).toBe('completed');
-    expect(provider.calls).toBe(2);
+    expect(provider.calls).toBe(4);
     const guarded = result.traces.filter(
       (t) => t.trace_type === 'tool_call' && String(t.error ?? '').startsWith('guard:'),
     );
     expect(guarded).toHaveLength(1);
-    expect(guarded[0]?.error).toContain('already called 2 times with these exact arguments');
+    expect(guarded[0]?.error).toContain('already called 4 times with these exact arguments');
   });
 
   it.each([false, true])(
@@ -394,8 +396,10 @@ describe('AgentExecutor — tool guards', () => {
           scriptedResponses: [
             call('a1', 'a'),
             call('a2', 'a'),
-            { content: '', tool_calls: [{ id: 'b', name: 'other', args: otherArgs }] },
             call('a3', 'a'),
+            call('a4', 'a'),
+            { content: '', tool_calls: [{ id: 'b', name: 'other', args: otherArgs }] },
+            call('a5', 'a'),
             { content: 'done' },
           ],
         }),
@@ -405,9 +409,9 @@ describe('AgentExecutor — tool guards', () => {
         agentType: 'chat',
         messages: [{ role: 'user', content: 'go' }],
       });
-      expect(provider.calls).toBe(2);
+      expect(provider.calls).toBe(4);
       const last = result.traces.filter((t) => t.trace_type === 'tool_call').at(-1);
-      expect(last?.error).toContain('already called 2 times with these exact arguments');
+      expect(last?.error).toContain('already called 4 times with these exact arguments');
     },
   );
 
