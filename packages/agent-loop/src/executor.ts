@@ -431,11 +431,17 @@ export const DEFAULT_TOOL_GUARDS: {
  * exchange always stay.
  */
 export const COMPACT_AT = 0.78;
-export const COMPACT_TO = 0.62;
+export const COMPACT_TO = 0.5;
 export const KEEP_RECENT_TOOL_RESULTS = 12;
 /** Under the 0.95 refusal line, with room for the estimate to be off. */
 export const FIT_AT = 0.88;
 export const FIT_TO = 0.75;
+/**
+ * Small tool results (e.g. compact status / memory_health readings) are skipped
+ * during the prefix-preserving bulk pass so tiny high-signal readings survive
+ * while bulky raw outputs are stubbed first.
+ */
+const COMPACT_SMALL_RESULT_CHARS = 1500;
 
 /**
  * Chars-per-token is not four: the first run with compaction died at 114,948
@@ -463,17 +469,23 @@ const COMPACTED_ARGS_KEY = '__compacted';
 const COMPACT_ARGS_OVER_CHARS = 500;
 
 /**
- * Compacts in place; returns how many items were stubbed. Eligible items, largest
- * first: tool results, and the arguments of the assistant's own earlier tool
- * calls (the code and files it wrote, which a builder run accumulates by the
- * hundred kilobytes and which the first version never counted: 42 compactions
- * and the prompt still climbed from 79k to 114k real tokens). The newest
- * `KEEP_RECENT_TOOL_RESULTS` exchanges stay whole. `lastInputTokens`, the
- * backend's count for the previous call, is the truth the estimate is checked
- * against: compaction runs when either says the prompt is past `COMPACT_AT`,
- * and removes at least enough chars to bring that real count under `COMPACT_TO`.
- * `overhead` is what every request carries besides the conversation: the tool
- * schemas, and the output tokens it reserves, which the refusal counts.
+ * Compacts in place; returns how many items were stubbed. Eligible items are
+ * compacted in a KV-prefix-preserving order: bulky items (> 1500 chars) walk
+ * backwards from newest-eligible toward oldest so the longest early prefix
+ * (system + goal + initial findings) stays byte-identical and KV-cached while
+ * the newest `KEEP_RECENT_TOOL_RESULTS` exchanges stay whole. Small eligible
+ * items (<= 1500 chars, e.g. early status readings) are skipped unless the
+ * prompt remains above `COMPACT_AT` after all bulky eligible items are stubbed.
+ * Covers both tool results and the arguments of the assistant's own earlier
+ * tool calls (the code and files it wrote, which a builder run accumulates by
+ * the hundred kilobytes and which the first version never counted: 42
+ * compactions and the prompt still climbed from 79k to 114k real tokens).
+ * `lastInputTokens`, the backend's count for the previous call, is the truth
+ * the estimate is checked against: compaction runs when either says the prompt
+ * is past `COMPACT_AT`, and removes at least enough chars to bring that real
+ * count under `COMPACT_TO`. `overhead` is what every request carries besides
+ * the conversation: the tool schemas, and the output tokens it reserves, which
+ * the refusal counts.
  */
 export function compactConversation(
   messages: ChatMessage[],
@@ -548,16 +560,44 @@ export function compactConversation(
   const protectFrom = recentTools[0] !== undefined ? recentTools[0] - 1 : messages.length;
   let compacted = 0;
   if (over > COMPACT_AT * windowTokens) {
-    // Largest first (ties oldest first): the fewest items lost for the chars freed. Oldest
-    // first stubbed a 291-char memory_health reading to save 120 chars, and the auditor
-    // then posted zeros it never read (fleet post 4191, 2026-10-13).
+    // Prefix-preserving bulk compaction (KV-cache friendly + U-shaped attention):
+    // Mutating message i invalidates the backend KV prefix cache from i..N while
+    // keeping 0..i-1 100% cached. Walk eligible messages BACKWARDS from protectFrom - 1
+    // down to 0, stubbing bulky items (> COMPACT_SMALL_RESULT_CHARS) first so:
+    //   1. The longest possible early prefix (system + goal + initial orientation +
+    //      early findings) stays BOTH intact and 100% KV-cached.
+    //   2. Small high-signal readings (like a 291-char memory_health JSON, fleet
+    //      post 4191) are skipped during the bulk pass and only touched if the
+    //      prompt is still above COMPACT_AT after every bulky eligible item is
+    //      stubbed (so protected recent exchanges sitting near COMPACT_TO never
+    //      cause tiny early readings + early KV cache to be sacrificed).
+    //   3. The newest KEEP_RECENT_TOOL_RESULTS exchanges stay whole.
     const size = messages.map(messageChars);
-    const order = [...Array(protectFrom).keys()].sort((a, b) => (size[b] ?? 0) - (size[a] ?? 0));
-    for (const i of order) {
+    const eligible = [...Array(protectFrom).keys()];
+    const bulkyReverse = eligible
+      .filter((i) => (size[i] ?? 0) > COMPACT_SMALL_RESULT_CHARS)
+      .reverse();
+    const restLargestReverse = eligible
+      .filter((i) => (size[i] ?? 0) <= COMPACT_SMALL_RESULT_CHARS)
+      .sort((a, b) => (size[b] ?? 0) - (size[a] ?? 0) || b - a);
+    const safeRemove = Math.max(0, (over - COMPACT_AT * windowTokens) / tokensPerChar);
+    const reachedTarget = (): boolean =>
+      startChars - conversationChars(messages) >= mustRemove &&
+      estimate() <= COMPACT_TO * windowTokens;
+    for (const i of bulkyReverse) {
       if (!stub(i, false)) continue;
       compacted += 1;
-      const removed = startChars - conversationChars(messages);
-      if (removed >= mustRemove && estimate() <= COMPACT_TO * windowTokens) break;
+      if (reachedTarget()) break;
+    }
+    const belowTrigger =
+      startChars - conversationChars(messages) >= safeRemove &&
+      estimate() <= COMPACT_AT * windowTokens;
+    if (!belowTrigger) {
+      for (const i of restLargestReverse) {
+        if (!stub(i, false)) continue;
+        compacted += 1;
+        if (reachedTarget()) break;
+      }
     }
   }
   if (!fits(FIT_AT)) {
