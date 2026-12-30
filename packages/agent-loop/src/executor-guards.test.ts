@@ -67,14 +67,21 @@ describe('compactConversation', () => {
     expect(msgs.every((m) => !m.content.startsWith('[compacted'))).toBe(true);
   });
 
-  it('stubs the oldest tool results until the prompt is under the target, keeping the newest ones', () => {
+  it('stubs newest-eligible bulky tool results first to preserve the early KV prefix and newest exchanges', () => {
     const msgs = conversation(20); // ~20k tokens of tool results
-    const compacted = compactConversation(msgs, 20_000); // 60% = 12k -> compact to 9k
+    const compacted = compactConversation(msgs, 20_000); // 78% = 15.6k -> compact to 50% = 10k
     expect(compacted).toBeGreaterThan(0);
     const tools = msgs.filter((m) => m.role === 'tool');
     const stubbed = tools.filter((m) => m.content.startsWith('[compacted'));
     expect(stubbed.length).toBe(compacted);
-    expect(tools.slice(0, compacted).every((m) => m.content.startsWith('[compacted'))).toBe(true);
+    const eligibleCount = tools.length - KEEP_RECENT_TOOL_RESULTS;
+    // Earliest prefix before the compacted middle stays intact for KV prefix cache reuse
+    expect(tools.slice(0, eligibleCount - compacted).every((m) => m.content === big)).toBe(true);
+    expect(
+      tools
+        .slice(eligibleCount - compacted, eligibleCount)
+        .every((m) => m.content.startsWith('[compacted')),
+    ).toBe(true);
     expect(tools.slice(-KEEP_RECENT_TOOL_RESULTS).every((m) => m.content === big)).toBe(true);
     expect(stubbed[0]?.content).toContain('of echo (4000 chars)');
     expect(msgs[0]?.content).toBe('be useful');
@@ -84,13 +91,30 @@ describe('compactConversation', () => {
     expect(compactConversation(msgs, 20_000)).toBe(0);
   });
 
-  it('stubs the largest results first, so a short early reading survives', () => {
+  it('stubs bulky eligible results while keeping a short early reading intact', () => {
     const msgs = conversation(24);
     const reading = JSON.stringify({ active: 153, measured_success: 8, cited: 217 }).padEnd(291);
     msgs[3] = { ...msgs[3]!, content: reading }; // the first result, the oldest
+    const lastEligibleToolIdx = 2 + (24 - KEEP_RECENT_TOOL_RESULTS) * 2 - 1;
     expect(compactConversation(msgs, 24_000)).toBeGreaterThan(0);
     expect(msgs[3]?.content).toBe(reading);
-    expect(msgs[5]?.content).toContain('[compacted: an earlier tool result of echo (4000 chars)');
+    expect(msgs[lastEligibleToolIdx]?.content).toContain(
+      '[compacted: an earlier tool result of echo (4000 chars)',
+    );
+  });
+
+  it('preserves early KV prefix byte-for-byte when compacting a long conversation', () => {
+    const msgs = conversation(30); // ~30k tokens of tool results; 18 eligible, 12 protected
+    const before = structuredClone(msgs);
+    const compacted = compactConversation(msgs, 32_000); // 78% = 24.96k -> 50% = 16k
+    expect(compacted).toBeGreaterThan(0);
+    expect(compacted).toBeLessThan(30 - KEEP_RECENT_TOOL_RESULTS);
+    // Find first mutated index: everything before it stays 100% byte-identical for KV cache reuse
+    const firstMutated = msgs.findIndex(
+      (m, idx) => JSON.stringify(m) !== JSON.stringify(before[idx]),
+    );
+    expect(firstMutated).toBeGreaterThan(4);
+    expect(msgs.slice(0, firstMutated)).toEqual(before.slice(0, firstMutated));
   });
 
   it('keeps the newest results over the target while the request fits under the refusal line', () => {
@@ -225,8 +249,9 @@ describe('compactConversation', () => {
     const compacted = compactConversation(msgs, 28_000);
     expect(compacted).toBeGreaterThan(0);
     const calls = msgs.filter((m) => m.role === 'assistant');
-    const first = calls[0]?.tool_calls?.[0]?.args as Record<string, unknown>;
-    expect(first.__compacted).toContain('chars of arguments elided');
+    const newestEligible = calls[calls.length - KEEP_RECENT_TOOL_RESULTS - 1]?.tool_calls?.[0]
+      ?.args as Record<string, unknown>;
+    expect(newestEligible.__compacted).toContain('chars of arguments elided');
     // the newest calls keep their arguments
     const last = calls.at(-1)?.tool_calls?.[0]?.args as Record<string, unknown>;
     expect(last.code).toBe(code);
